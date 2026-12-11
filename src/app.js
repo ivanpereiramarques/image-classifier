@@ -1,6 +1,11 @@
 // Image Classifier | Ivan Pereira Marques | Google Earth Engine Code Editor
 // Paste this complete file into a new personal script. No external modules are required.
+var CLASS_NODATA = 65535;
 var ENGLISH = {
+  "Links brutos para correção local com GDAL": "Raw links for local correction with GDAL",
+  "GeoTIFF com NoData → Drive": "GeoTIFF with NoData → Drive",
+  "Abra Tasks e clique em Run para gravar o GeoTIFF no seu Drive.": "Open Tasks and click Run to save the GeoTIFF to your Drive.",
+  "Falha ao preparar a exportação: ": "Could not prepare the export: ",
   "Selecione uma área para começar.": "Select an area to begin.",
   "Supervisionada e não supervisionada\nIvan Pereira Marques": "Supervised and unsupervised classification\nIvan Pereira Marques",
   "1. Área de estudo (abrir/fechar)": "1. Study area (expand/collapse)",
@@ -125,7 +130,7 @@ var ENGLISH = {
   "NOVA CLASSE · 1. Nome → 2. Cor → 3. Adicionar": "NEW CLASS · Enter a name, choose a colour and add the class",
   "Ex.: Água, Floresta, Areia, Solo exposto": "e.g. Water, Forest, Sand, Bare soil",
   "Selecione uma classe": "Select a class",
-  "Até 20 classes, definidas por você. IDs entre 1 e 20; 0 reservado a ausência de dados.": "Define up to 20 classes with IDs from 1 to 20. Zero is reserved for NoData.",
+  "Até 20 classes, definidas por você. Códigos de 0 a 20. O código 65535 indica ausência de dados.": "Define up to 20 classes with IDs from 0 to 20. The code 65535 denotes NoData.",
   "＋ Nova classe": "＋ New class",
   "Ou selecione uma classe existente para editar e coletar pontos:": "Or select an existing class to edit it and collect points.",
   "Nome da classe": "Class name",
@@ -179,7 +184,7 @@ var ENGLISH = {
   "Amostras de referência": "Reference samples",
   " ponto(s) na sessão\n": " point(s) in this session\n",
   "Importar amostras de pontos": "Import sample points",
-  "GeoJSON WGS84 de PONTOS. Campo class: código inteiro de 1 a 20. Campos opcionais: name, color (#RRGGBB), role (treino/validacao). IDs novos criam classes. IDs existentes mantêm nome/cor atuais. Não aceita polígonos de treinamento nesta versão.": "Use WGS84 GeoJSON point features. The class field accepts an integer from 1 to 20. Optional fields are name, color (#RRGGBB) and role (treino/validacao). New IDs create classes. Existing IDs retain their names and colours. Training polygons are unsupported.",
+  "GeoJSON WGS84 de PONTOS. Campo class: código inteiro de 0 a 20. Campos opcionais: name, color (#RRGGBB), role (treino/validacao). IDs novos criam classes. IDs existentes mantêm nome/cor atuais. Não aceita polígonos de treinamento nesta versão.": "Use WGS84 GeoJSON point features. The class field accepts an integer from 0 to 20. Optional fields are name, color (#RRGGBB) and role (treino/validacao). New IDs create classes. Existing IDs retain their names and colours. Training polygons are unsupported.",
   "Cole o GeoJSON dos pontos": "Paste point GeoJSON",
   "Use FeatureCollection não vazia de pontos.": "Use a nonempty point FeatureCollection.",
   "Máximo de 3000 pontos por sessão.": "Maximum of 3,000 points per session.",
@@ -268,7 +273,7 @@ var ENGLISH = {
   "Importância interna RF (não causal):\n": "Internal RF importance (non-causal):\n",
   "Validação não é acurácia de área corrigida por desenho amostral. Pontos interpretados na própria imagem têm incerteza de referência.": "Validation accuracy describes the sample. Area-adjusted accuracy requires an appropriate sampling design. Points interpreted from the image carry reference uncertainty.",
   "n/d": "n/a",
-  "GeoTIFF UInt16 com códigos de classe. 0 = sem dados; configure NoData=0 no QGIS. Baixe a legenda CSV para associar nomes/cores. Para áreas grandes, use blocos e una os rasters no GIS.": "UInt16 GeoTIFF with class codes. Set NoData to 0 in QGIS. Download the CSV legend for names and colours. Larger areas can be downloaded as aligned tiles and merged in a GIS.",
+  "GeoTIFF UInt16 com códigos de classe. 0 é uma classe válida. A opção Drive grava NoData=65535 no TIFF. O TIFF bruto pode vir com 0 marcado como NoData. Grave uma cópia com gdal_translate -a_nodata 65535 entrada.tif saida.tif antes de abrir no SIG. Baixe a legenda CSV para associar nomes/cores. Para áreas grandes, use blocos e una os rasters no GIS.": "UInt16 GeoTIFF with class codes. Zero is a valid class. The Drive option embeds NoData=65535. The raw TIFF may flag 0 as NoData. Write a copy with gdal_translate -a_nodata 65535 input.tif output.tif before opening it in a GIS. Download the CSV legend for names and colours. Larger areas can be downloaded as aligned tiles and merged in a GIS.",
   "Preparar GeoTIFF / blocos": "Prepare GeoTIFF / tiles",
   "Baixar legenda CSV": "Download legend CSV",
   "Classifique primeiro.": "Run classification first.",
@@ -286,14 +291,14 @@ var ENGLISH = {
   "Erro na grade: ": "Grid error: ",
   " blocos: reduza área ou aumente o pixel e reclassifique. Limite interativo de 400 blocos.": " tiles. Reduce the area or increase the pixel size and classify again. Interactive limit: 400 tiles.",
   " arquivo(s), ": " file(s), ",
-  ". Clique para gerar cada link. Blocos fora do polígono podem conter somente 0.": ". Generate each link individually. Tiles outside the polygon may contain only zero.",
-  "Gerar GeoTIFF ": "Generate GeoTIFF ",
+  ". Clique para gerar cada link. Blocos fora do polígono podem conter somente 65535.": ". Generate each link individually. Tiles outside the polygon may contain only 65535.",
+  "Gerar link bruto ": "Generate raw link ",
   "Gerando…": "Generating…",
   "Regenerar ": "Regenerate ",
   "Erro no GeoTIFF ": "GeoTIFF error ",
   ". Tente área/período menor.": ". Try a smaller area or shorter period.",
-  "BAIXAR GEOTIFF ": "DOWNLOAD GEOTIFF ",
-  "Grade pronta. Gere os links e baixe cada arquivo.": "Grid ready. Generate the links and download each file.",
+  "BAIXAR TIFF BRUTO ": "DOWNLOAD RAW TIFF ",
+  "Grade pronta. Escolha a exportação com NoData ou os links brutos para GDAL.": "Grid ready. Choose the tagged export or the raw links for GDAL.",
   "Ivan Pereira Marques · Geoapps\nFontes: USGS Landsat Collection 2 e Copernicus Sentinel-2 SR.\nA classificação depende das bandas, datas e referências escolhidas.": "Ivan Pereira Marques · Image Classifier\nData from USGS Landsat Collection 2 and Copernicus Sentinel-2 SR.\nClassification depends on the selected bands, dates and reference samples.",
   "Comece com Usar coordenadas (exemplo Ubatuba) e Preparar imagens. Depois escolha o método.": "Start with Use coordinates (Ubatuba example) and Prepare imagery, then select a method."
 };
@@ -333,6 +338,32 @@ function startApp(locale) {
   function translated(value) {
     return locale === "en" && Object.prototype.hasOwnProperty.call(ENGLISH, value) ? ENGLISH[value] : value;
   }
+  function addNoDataExport(panel, image, grid) {
+    if (typeof Export === 'undefined' || !Export.image || !Export.image.toDrive) return;
+    var button = ui.Button(translated('GeoTIFF com NoData → Drive'), function() {
+      var transform = grid.crs_transform;
+      var left = transform[2], top = transform[5];
+      var right = left + grid.dimensions[0] * transform[0];
+      var bottom = top + grid.dimensions[1] * transform[4];
+      try {
+        Export.image.toDrive({
+          image: image,
+          description: grid.name,
+          fileNamePrefix: grid.name,
+          region: ee.Geometry.Rectangle([left, bottom, right, top], grid.crs, false),
+          crs: grid.crs,
+          crsTransform: transform,
+          fileFormat: 'GeoTIFF',
+          formatOptions: {noData: CLASS_NODATA}
+        });
+        resultado.setValue(translated('Abra Tasks e clique em Run para gravar o GeoTIFF no seu Drive.'));
+      } catch (error) {
+        resultado.setValue(translated('Falha ao preparar a exportação: ') + error.message);
+      }
+    });
+    panel.add(button);
+  }
+
   function localizedSelect(options) {
     options.items = options.items.map(function(value) {
       var label = locale === "pt-BR" && value === "validacao" ? "validação" : translated(value);
@@ -722,8 +753,8 @@ function startApp(locale) {
   var estadoClasse=texto(translated('NOVA CLASSE · 1. Nome → 2. Cor → 3. Adicionar'));
   var nomeClasse=ui.Textbox({placeholder:translated('Ex.: Água, Floresta, Areia, Solo exposto')});
   var corClasse=ui.Textbox({value:'#2474ff',placeholder:'#RRGGBB'});
-  var seletorClasse=localizedSelect({items:[],placeholder:translated('Selecione uma classe'),onChange:function(v){var c=classePorId(Number(v));if(c){criandoClasse=false;nomeClasse.setValue(c.nome,false);definirCor(c.cor);atualizarModoClasse();}}});
-  classesPainel.add(texto(translated('Até 20 classes, definidas por você. IDs entre 1 e 20; 0 reservado a ausência de dados.')));
+  var seletorClasse=localizedSelect({items:[],placeholder:translated('Selecione uma classe'),onChange:function(v){var c=classePorId(v);if(c){criandoClasse=false;nomeClasse.setValue(c.nome,false);definirCor(c.cor);atualizarModoClasse();}}});
+  classesPainel.add(texto(translated('Até 20 classes, definidas por você. Códigos de 0 a 20. O código 65535 indica ausência de dados.')));
   classesPainel.add(ui.Button(translated('＋ Nova classe'),iniciarNovaClasse));
   classesPainel.add(texto(translated('Ou selecione uma classe existente para editar e coletar pontos:')));
   classesPainel.add(seletorClasse);classesPainel.add(estadoClasse);
@@ -802,11 +833,11 @@ function startApp(locale) {
   var hexPanel=ui.Panel({style:{shown:false}});hexPanel.add(corClasse);
   classesPainel.add(ui.Checkbox({label:translated('Digitar hexadecimal (opcional)'),value:false,onChange:function(v){hexPanel.style().set('shown',v);}}));classesPainel.add(hexPanel);
   corClasse.onChange(function(v){try{aplicarCorClasse(v);}catch(e){resultado.setValue(e.message);}});
-  definirCor('2474ff');
+  definirCor(corPadraoClasse(0));
   // Confirmação explícita do seletor: salva na classe, não somente na prévia.
   // definirCor permanece sem efeitos na classe ao navegar entre classes.
   function aplicarCorClasse(hex){
-   var cor=corValida(hex),c=classePorId(Number(seletorClasse.getValue()));
+   var cor=corValida(hex),c=classePorId(seletorClasse.getValue());
    definirCor(cor);
    if(!criandoClasse&&c&&c.cor!==cor){
     c.cor=cor;importVersao++;mudarModelo();mostrarPontos();
@@ -825,28 +856,37 @@ function startApp(locale) {
    if(coletar)coletar.setValue(false,false);
    seletorClasse.setValue(null,false);
    nomeClasse.setValue('',false);
-   var id=1;while(classePorId(id))id++;
-   definirCor(CORES[(id-1)%CORES.length]);
+   definirCor(corPadraoClasse(proximoIdClasse()));
    atualizarModoClasse();
   }
-  function classePorId(id){return classes.filter(function(c){return c.id===id;})[0];}
+  function classePorId(id){
+   if(id===null || id===undefined || id==='')return null;
+   return classes.filter(function(c){return c.id===Number(id);})[0];
+  }
+  function proximoIdClasse(){
+   var id=0;
+   while(classePorId(id))id++;
+   return id;
+  }
+  function corPadraoClasse(id){return id===0?'595959':CORES[id-1];}
   function corValida(v){var x=String(v).trim().replace(/^#/,'');if(!/^[0-9a-fA-F]{6}$/.test(x))throw new Error(translated('Cor: use seis dígitos hexadecimais, como #2474ff.'));return x.toLowerCase();}
   function atualizarClasses(escolhida){
    seletorClasse.items().reset(classes.map(function(c){return {label:c.id+' — '+c.nome,value:String(c.id)};}));
-   if(classes.length)seletorClasse.setValue(String(escolhida||classes[0].id),true);else iniciarNovaClasse();
+   if(classes.length)seletorClasse.setValue(String(escolhida==null?classes[0].id:escolhida),true);else iniciarNovaClasse();
    mostrarPontos();atualizarPercentuais();
   }
   var botaoAdicionarClasse=ui.Button(translated('Adicionar classe'),function(){
    if(!criandoClasse)return;
    try{var nome=nomeClasse.getValue().trim(),cor=corValida(corClasse.getValue());if(!nome||nome.length>60)throw new Error(translated('Nome: 1 a 60 caracteres.'));
     if(classes.some(function(c){return c.nome.toLowerCase()===nome.toLowerCase();}))throw new Error(translated('Já existe uma classe com esse nome.'));
-    var id=1;while(classePorId(id))id++;if(id>20)throw new Error(translated('Limite de 20 classes.'));
+    if(classes.length>=20)throw new Error(translated('Limite de 20 classes.'));
+    var id=proximoIdClasse();
     classes.push({id:id,nome:nome,cor:cor,treinoPct:Number(percentualPadrao.getValue())});importVersao++;mudarModelo();atualizarClasses(id);
    }catch(e){resultado.setValue(e.message);}
   });
   var botaoSalvarClasse=ui.Button(translated('Salvar nome'),function(){
    if(criandoClasse)return;
-   try{var c=classePorId(Number(seletorClasse.getValue())),nome=nomeClasse.getValue().trim(),cor=corValida(corClasse.getValue());
+   try{var c=classePorId(seletorClasse.getValue()),nome=nomeClasse.getValue().trim(),cor=corValida(corClasse.getValue());
     if(!c)throw new Error(translated('Selecione uma classe.'));if(!nome||nome.length>60)throw new Error(translated('Nome: 1 a 60 caracteres.'));
     if(classes.some(function(x){return x.id!==c.id&&x.nome.toLowerCase()===nome.toLowerCase();}))throw new Error(translated('Nome já utilizado.'));
     c.nome=nome;c.cor=cor;importVersao++;mudarModelo();atualizarClasses(c.id);
@@ -854,7 +894,8 @@ function startApp(locale) {
   });
   var botaoExcluirClasse=ui.Button(translated('Excluir classe sem amostras'),function(){
    if(criandoClasse)return;
-   var id=Number(seletorClasse.getValue());if(amostras.some(function(p){return p.classe===id;})){resultado.setValue(translated('Remova primeiro os pontos dessa classe.'));return;}
+   var selected=classePorId(seletorClasse.getValue());if(!selected)return;
+   var id=selected.id;if(amostras.some(function(p){return p.classe===id;})){resultado.setValue(translated('Remova primeiro os pontos dessa classe.'));return;}
    classes=classes.filter(function(c){return c.id!==id;});importVersao++;mudarModelo();atualizarClasses();
   });
   classesPainel.add(botaoAdicionarClasse);
@@ -863,10 +904,10 @@ function startApp(locale) {
   atualizarModoClasse();
   var papel=localizedSelect({items:['treino','validacao'],value:'treino'});
   classesPainel.add(texto(translated('Papel dos próximos pontos (usado somente na validação manual)')));classesPainel.add(papel);
-  var coletar=ui.Checkbox({label:translated('Marcar pontos no mapa (desmarque para navegar)'),value:false,onChange:function(v){dt.stop();if(v&&!classePorId(Number(seletorClasse.getValue()))){coletar.setValue(false,false);resultado.setValue(translated('Crie e selecione uma classe primeiro.'));}else resultado.setValue(v?translated('Clique em locais representativos e homogêneos.'):translated('Coleta pausada.'));}});
+  var coletar=ui.Checkbox({label:translated('Marcar pontos no mapa (desmarque para navegar)'),value:false,onChange:function(v){dt.stop();if(v&&!classePorId(seletorClasse.getValue())){coletar.setValue(false,false);resultado.setValue(translated('Crie e selecione uma classe primeiro.'));}else resultado.setValue(v?translated('Clique em locais representativos e homogêneos.'):translated('Coleta pausada.'));}});
   classesPainel.add(coletar);
   mapa.onClick(function(pos){
-   if(!coletar.getValue())return;var c=classePorId(Number(seletorClasse.getValue()));
+   if(!coletar.getValue())return;var c=classePorId(seletorClasse.getValue());
    if(!c)return;if(!imagemAtual){resultado.setValue(translated('Prepare as imagens antes de coletar.'));return;}
    if(amostras.length>=3000){resultado.setValue(translated('Limite de 3000 pontos.'));return;}
    amostras.push({id:proximoPonto++,lon:pos.lon,lat:pos.lat,classe:c.id,papel:papel.getValue()});importVersao++;invalidarModelo();mostrarPontos();
@@ -877,7 +918,8 @@ function startApp(locale) {
   var confirmarLimpeza=ui.Checkbox(translated('Confirmo remover todos os pontos da classe selecionada'),false);
   classesPainel.add(confirmarLimpeza);classesPainel.add(ui.Button(translated('Remover pontos da classe'),function(){
    if(!confirmarLimpeza.getValue()){resultado.setValue(translated('Marque a confirmação de remoção dos pontos.'));return;}
-   var id=Number(seletorClasse.getValue());amostras=amostras.filter(function(p){return p.classe!==id;});confirmarLimpeza.setValue(false,false);importVersao++;mudarModelo();mostrarPontos();
+   var selected=classePorId(seletorClasse.getValue());if(!selected)return;
+   var id=selected.id;amostras=amostras.filter(function(p){return p.classe!==id;});confirmarLimpeza.setValue(false,false);importVersao++;mudarModelo();mostrarPontos();
   }));
   function pontosFC(lista){return ee.FeatureCollection(lista.map(function(p){var c=classePorId(p.classe);return ee.Feature(ee.Geometry.Point([p.lon,p.lat]),{class:p.classe,name:c?c.nome:translated('Classe ')+p.classe,color:c?c.cor:CORES[0],train_pct:c?c.treinoPct:70,role:p.papel,sample_id:p.id});}));}
   function mostrarPontos(){
@@ -890,7 +932,7 @@ function startApp(locale) {
   }
   var importarPainel=ui.Panel({style:{shown:false}});
   classesPainel.add(ui.Checkbox({label:translated('Importar amostras de pontos'),value:false,onChange:function(v){importarPainel.style().set('shown',v);}}));classesPainel.add(importarPainel);
-  importarPainel.add(texto(translated('GeoJSON WGS84 de PONTOS. Campo class: código inteiro de 1 a 20. Campos opcionais: name, color (#RRGGBB), role (treino/validacao). IDs novos criam classes. IDs existentes mantêm nome/cor atuais. Não aceita polígonos de treinamento nesta versão.')));
+  importarPainel.add(texto(translated('GeoJSON WGS84 de PONTOS. Campo class: código inteiro de 0 a 20. Campos opcionais: name, color (#RRGGBB), role (treino/validacao). IDs novos criam classes. IDs existentes mantêm nome/cor atuais. Não aceita polígonos de treinamento nesta versão.')));
   var jsonPontos=ui.Textbox({placeholder:translated('Cole o GeoJSON dos pontos'),style:{stretch:'horizontal'}});
   importarPainel.add(jsonPontos);
   function interpretarAmostras(obj,campo){
@@ -902,10 +944,10 @@ function startApp(locale) {
     if(!g||g.type!=='Point'||!Array.isArray(g.coordinates))throw new Error(translated('Feição ')+(i+1)+translated(': somente Point é aceito.'));
     var p=g.coordinates;if(typeof p[0]!=='number'||typeof p[1]!=='number'||!isFinite(p[0])||!isFinite(p[1])||p[0]<-180||p[0]>180||p[1]<-80||p[1]>84)throw new Error(translated('Coordenadas inválidas na feição ')+(i+1)+'.');
     var v=pr[campo];if(v===null||v===undefined||String(v).trim()==='')throw new Error(translated('Campo ')+campo+translated(' ausente na feição ')+(i+1)+'.');
-    var id=inteiro(v,1,20,translated('Código de classe'));
+    var id=inteiro(v,0,20,translated('Código de classe'));
     var role=pr.role===undefined?'treino':String(pr.role).toLowerCase();if(['treino','validacao'].indexOf(role)<0)throw new Error(translated('role deve ser treino ou validacao.'));
     var nome=pr.name?String(pr.name).trim():translated('Classe ')+id;if(!nome||nome.length>60)throw new Error(translated('Nome de classe inválido.'));
-    var cor=pr.color?corValida(pr.color):CORES[id-1];
+    var cor=pr.color?corValida(pr.color):corPadraoClasse(id);
     if(defs[id]&&(defs[id].nome!==nome||defs[id].cor!==cor))throw new Error(translated('Nome/cor inconsistentes para a classe ')+id+'.');
     var pct=pr.train_pct===undefined||pr.train_pct===null?70:Number(pr.train_pct);
     if(opcoesPercentuais.indexOf(String(pct))<0)throw new Error(translated('train_pct inválido na classe ')+id+'.');
@@ -917,7 +959,9 @@ function startApp(locale) {
   }
   function adicionarImportadas(obj,campo){
    var v=interpretarAmostras(obj,campo);if(amostras.length+v.pontos.length>3000)throw new Error(translated('A soma das amostras excede 3000.'));
-   v.classes.forEach(function(c){if(!classePorId(c.id))classes.push(c);});classes.sort(function(a,b){return a.id-b.id;});
+   var novas=v.classes.filter(function(c){return !classePorId(c.id);});
+   if(classes.length+novas.length>20)throw new Error(translated('Limite de 20 classes.'));
+   novas.forEach(function(c){classes.push(c);});classes.sort(function(a,b){return a.id-b.id;});
    v.pontos.forEach(function(p){p.id=proximoPonto++;amostras.push(p);});importVersao++;invalidarModelo();atualizarClasses();
    resultado.setValue(v.pontos.length+translated(' pontos importados. Confira classes, cores e posição.'));
   }
@@ -1113,11 +1157,11 @@ function startApp(locale) {
   }
 
   var saidas=secao('6. Downloads');
-  saidas.add(texto(translated('GeoTIFF UInt16 com códigos de classe. 0 = sem dados; configure NoData=0 no QGIS. Baixe a legenda CSV para associar nomes/cores. Para áreas grandes, use blocos e una os rasters no GIS.')));
+  saidas.add(texto(translated('GeoTIFF UInt16 com códigos de classe. 0 é uma classe válida. A opção Drive grava NoData=65535 no TIFF. O TIFF bruto pode vir com 0 marcado como NoData. Grave uma cópia com gdal_translate -a_nodata 65535 entrada.tif saida.tif antes de abrir no SIG. Baixe a legenda CSV para associar nomes/cores. Para áreas grandes, use blocos e una os rasters no GIS.')));
   saidas.add(ui.Button({label:translated('Preparar GeoTIFF / blocos'),onClick:prepararDownload,style:{stretch:'horizontal'}}));
   saidas.add(ui.Button(translated('Baixar legenda CSV'),function(){
    if(!produtoAtual){resultado.setValue(translated('Classifique primeiro.'));return;}
-   tabelaDownload(ee.FeatureCollection(produtoAtual.legenda.map(function(c){return ee.Feature(null,{class:c.id,name:c.nome,color:'#'+c.cor,nodata:0});})),'CSV','Geoapps_legenda');
+   tabelaDownload(ee.FeatureCollection(produtoAtual.legenda.map(function(c){return ee.Feature(null,{class:c.id,name:c.nome,color:'#'+c.cor,nodata:CLASS_NODATA});})),'CSV','Geoapps_legenda');
   }));
   saidas.add(ui.Button(translated('Salvar amostras GeoJSON (antes de sair)'),function(){
    if(!amostras.length){resultado.setValue(translated('Nenhuma amostra para salvar.'));return;}
@@ -1130,7 +1174,7 @@ function startApp(locale) {
   saidas.add(ui.Button(translated('Baixar parâmetros CSV'),function(){
    if(!produtoAtual){resultado.setValue(translated('Classifique primeiro.'));return;}
    var p=produtoAtual;
-   tabelaDownload(ee.FeatureCollection([ee.Feature(null,{imagens:JSON.stringify(p.config),modelo:JSON.stringify(p.modelo),legenda:JSON.stringify(p.legenda),metricas:JSON.stringify(p.metricas),nodata:0,versao_app:'1.1.4'})]),'CSV','Geoapps_parametros');
+   tabelaDownload(ee.FeatureCollection([ee.Feature(null,{imagens:JSON.stringify(p.config),modelo:JSON.stringify(p.modelo),legenda:JSON.stringify(p.legenda),metricas:JSON.stringify(p.metricas),nodata:CLASS_NODATA,versao_app:'0.1.0-dev.2'})]),'CSV','Geoapps_parametros');
   }));
   saidas.add(downloads);
   function tabelaDownload(fc,formato,nome,amostra){
@@ -1157,21 +1201,32 @@ function startApp(locale) {
     var total=unico?1:Math.ceil(w/lado)*Math.ceil(h/lado);
     if(total>400){resultado.setValue(total+translated(' blocos: reduza área ou aumente o pixel e reclassifique. Limite interativo de 400 blocos.'));return;}
     var tiles=unico?[{x:0,y:0,w:w,h:h}]:grade(w,h,lado);
-    var img=p.imagem.unmask(0,false).toUint16();
-    downloads.add(texto(total+translated(' arquivo(s), ')+c.escala+' m, '+c.crs+translated('. Clique para gerar cada link. Blocos fora do polígono podem conter somente 0.')));
-    tiles.forEach(function(t,i){var linha=ui.Panel(),botao=ui.Button(translated('Gerar GeoTIFF ')+(i+1)+'/'+total);linha.add(botao);downloads.add(linha);
+    var img=p.imagem.toUint16().unmask(CLASS_NODATA,false).toUint16();
+    downloads.add(texto(total+translated(' arquivo(s), ')+c.escala+' m, '+c.crs+translated('. Clique para gerar cada link. Blocos fora do polígono podem conter somente 65535.')));
+    var rawPanels=[];
+    downloads.add(ui.Checkbox({
+     label:translated('Links brutos para correção local com GDAL'),value:false,
+     onChange:function(visible){rawPanels.forEach(function(panel){panel.style().set('shown',visible);});}
+    }));
+    tiles.forEach(function(t,i){
+     var grid={name:'Geoapps_classes_'+(i+1),crs:c.crs,crs_transform:[c.escala,0,xmin+t.x*c.escala,0,-c.escala,ymax-t.y*c.escala],dimensions:[t.w,t.h],format:'GEO_TIFF',filePerBand:false};
+     var linha=ui.Panel(),links=ui.Panel(),botao=ui.Button(translated('Gerar link bruto ')+(i+1)+'/'+total);
+     addNoDataExport(linha,img,grid);
+     var rawPanel=ui.Panel({style:{shown:false}});
+     rawPanel.add(botao);rawPanel.add(links);rawPanels.push(rawPanel);
+     linha.add(rawPanel);downloads.add(linha);
      botao.onClick(function(){
       if(id!==modeloVersao||req!==downloadVersao)return;
       botao.setDisabled(true);botao.setLabel(translated('Gerando…'));
-      img.getDownloadURL({name:'Geoapps_classes_'+(i+1),crs:c.crs,crs_transform:[c.escala,0,xmin+t.x*c.escala,0,-c.escala,ymax-t.y*c.escala],dimensions:[t.w,t.h],format:'GEO_TIFF',filePerBand:false},function(url,erro){
+      img.getDownloadURL(grid,function(url,erro){
        if(id!==modeloVersao||req!==downloadVersao)return;botao.setDisabled(false);botao.setLabel(translated('Regenerar ')+(i+1));
        if(erro||!url){resultado.setValue(translated('Erro no GeoTIFF ')+(i+1)+': '+(erro||translated('sem URL'))+translated('. Tente área/período menor.'));return;}
-       if(linha.widgets().length()>1)linha.remove(linha.widgets().get(1));
-       linha.add(ui.Label({value:translated('BAIXAR GEOTIFF ')+(i+1),targetUrl:url,style:{color:'#1565c0',fontWeight:'bold'}}));
+       links.clear();
+       links.add(ui.Label({value:translated('BAIXAR TIFF BRUTO ')+(i+1),targetUrl:url,style:{color:'#1565c0',fontWeight:'bold'}}));
       });
      });
     });
-    resultado.setValue(translated('Grade pronta. Gere os links e baixe cada arquivo.'));
+    resultado.setValue(translated('Grade pronta. Escolha a exportação com NoData ou os links brutos para GDAL.'));
    });
   }
   resultado.style().set({position:'bottom-center',backgroundColor:'#ffffff',padding:'8px',fontSize:'12px',width:'400px'});mapa.add(resultado);

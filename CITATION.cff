@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use Image Classifier in your research, please cite this software."
 title: "Image Classifier"
 type: software
-version: "0.1.0-dev.1"
+version: "0.1.0-dev.2"
 authors:
   - family-names: "Marques"
     given-names: "Ivan Pereira"

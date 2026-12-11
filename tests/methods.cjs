@@ -42,3 +42,36 @@ test('scientific outputs match the archived snapshot in both languages', () => {
     assert.equal(JSON.stringify(evaluate(methods(current, false, locale))), expected, locale);
   }
 });
+
+test('zero survives sample import, class selection and stratified training', () => {
+  const hook = "var classes=[{id:20},{id:0}], CORES=Array(20).fill('2474ff'), opcoesPercentuais=['70'];" +
+    "return {interpretarAmostras, classePorId, proximoIdClasse, dividirPorClasse};";
+  const api=vm.runInNewContext(current.replace('function startApp(locale) {', 'function startApp(locale) {'+hook));
+  const point = id => ({type:'Feature',geometry:{type:'Point',coordinates:[-43.17,-22.91]},properties:{class:id}});
+  const parse = ids => api.interpretarAmostras({type:'FeatureCollection',features:ids.map(point)},'class');
+  assert.deepEqual(Array.from(parse([0,'1',20]).pontos,p=>p.classe),[0,1,20]);
+  assert.match(parse([0]).classes[0].cor,/^[0-9a-f]{6}$/i);
+  assert.equal(api.classePorId(null),null);
+  assert.equal(api.classePorId('0').id,0);
+  assert.equal(api.proximoIdClasse(),1);
+  for(const id of [null,'',-1,65535,1.5]) assert.throws(()=>parse([id]));
+  const rows=Array.from({length:12},(_,i)=>[String(i),i%2]);
+  const split=api.dividirPorClasse(rows,[{id:0,treinoPct:70},{id:1,treinoPct:70}],123);
+  assert.deepEqual(Array.from(split.resumo, c=>[c.id,c.validos,c.treino,c.validacao]),[[0,6,4,2],[1,6,4,2]]);
+});
+
+test('the UInt16 task carries the same missing value as the raster and CSVs', () => {
+  const tasks=[];
+  const env={ui:{Button:(label,click)=>({click})},ee:{Geometry:{Rectangle:bounds=>bounds}},
+    Export:{image:{toDrive:spec=>tasks.push(spec)}}};
+  const prepare=vm.runInNewContext(current.replace('function startApp(locale) {',
+    'function startApp(locale) {var resultado={setValue(){}}; return addNoDataExport;'),env);
+  const image={}; let button;
+  prepare({add:b=>{button=b;}},image,{name:'binary',crs:'EPSG:32723',crs_transform:[30,0,180,0,-30,240],dimensions:[3,2]});
+  assert.equal(tasks.length,0);button.click();
+  assert.equal(tasks[0].image,image);
+  assert.equal(tasks[0].formatOptions.noData,65535);
+  assert.deepEqual(Array.from(tasks[0].region),[180,180,270,240]);
+  assert.match(current,/unmask\(CLASS_NODATA,false\)/);
+  assert.equal((current.match(/nodata:CLASS_NODATA/g)||[]).length,2);
+});

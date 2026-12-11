@@ -14,7 +14,7 @@ The snapshot was exported using **Get Link → Manage Links → Download**. Its 
 
 ## Method and data products
 
-Each run uses one sensor, a temporal median, nearest-neighbour resampling and the original masks. Cascade K-means uses the Calinski–Harabasz criterion. The RF default uses a reproducible per-class split of unique valid pixels. It requires at least three training pixels and one validation pixel per class. Alternatives include spatial blocks, point roles or all-training mode. Held-out samples stay outside model fitting. Class IDs are 1–20, zero is NoData and cluster IDs are offset by one in the exported raster.
+Each run uses one sensor, a temporal median, nearest-neighbour resampling and the original masks. Cascade K-means uses the Calinski–Harabasz criterion. The RF default uses a reproducible per-class split of unique valid pixels. It requires at least three training pixels and one validation pixel per class. Alternatives include spatial blocks, point roles or all-training mode. Held-out samples stay outside model fitting. Up to 20 supervised classes can use integer IDs 0–20, including 0 for absence and 1 for presence. K-means retains its one-based cluster numbering. Missing pixels in new UInt16 rasters use 65535. Older GeoTIFFs retain their original NoData convention. In the binary test, the Earth Engine direct link returned the same UInt16 pixel values as the Drive task but tagged 0 as missing. Use the tagged Drive export or replace the tag on the new raw file before analysis.
 
 ## Collections and assets
 
