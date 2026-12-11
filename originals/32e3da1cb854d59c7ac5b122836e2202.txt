@@ -1,0 +1,881 @@
+// AUTOMATICALLY GENERATED: location from saved link.
+Map.setCenter(264.8, 34.8, 4)
+
+/* GEOAPPS · CLASSIFICADOR v1.1.4 — Ivan Pereira Marques — 13/11/2026
+Cole em NOVO SCRIPT VAZIO, Save e Run. Não requer Imports.
+1) Área: desenho, coordenadas, GeoJSON WGS84, vértices ou Asset de polígonos.
+2) Preparar imagens: Landsat 8/9 ou Sentinel-2 SR; escala física, nuvens por pixel.
+3) Não supervisionada: K-means (K definido) ou Cascade (K entre mínimo/máximo).
+4) Supervisionada: crie/edite classes, colete PONTOS por clique ou importe pontos.
+   GeoJSON de amostras: FeatureCollection de Point; propriedades class (inteiro 1..20),
+   name (opcional), color (hex opcional), role ('treino'/'validacao', opcional).
+   Nesta versão amostras poligonais não são aceitas; cada ponto representa um pixel.
+5) Validação RF padrão: estratificada por classe, percentual de treino por classe.
+   Após máscaras e deduplicação: ≥4 pixels/classe, mínimo 3 treino + 1 validação.
+   O percentual é arredondado e ajustado para manter esses mínimos.
+   Alternativas: blocos espaciais ~70/30 ou conjunto manual separado.
+   Pontos no mesmo pixel são deduplicados; rótulos/partições conflitantes bloqueiam treino.
+   A divisão espacial reduz proximidade, mas não elimina autocorrelação nas bordas.
+   Modelo final usa SOMENTE treino; validação não é reincorporada.
+   Opção Sem validação: 100% dos pixels válidos no treino, sem métricas de validação.
+6) Downloads: classes UInt16 (0 sem dados; IDs 1..20 ou clusters +1), blocos,
+   legenda CSV, amostras GeoJSON, parâmetros CSV, validação CSV.
+   Configure 0 como NoData no GIS. Cores são legenda, não valores RGB.
+Amostras ficam na memória da sessão: EXPORTAR antes de fechar/recarregar.
+Limites interativos: área 100.000 km², longitude <=6°, 1000 cenas, período <=5 anos,
+3000 pontos manuais/importados, 20 classes, 20000 pixels de treino não supervisionado.
+K automático usa critério Calinski-Harabasz; clusters NÃO são classes temáticas.
+Não supervisionada: bandas em reflectância, distância euclidiana (tratamento interno Weka).
+RF: não é mapa de probabilidade. Métricas dependem da qualidade da referência.
+Reamostragem: vizinho mais próximo. Não mistura sensores, não faz filtro de maioria.
+Testado localmente; execução autenticada e publicação precisam ser verificadas no GEE.
+*/
+var mapa = ui.Map();
+mapa.setOptions('TERRAIN');
+mapa.setCenter(-45.07, -23.44, 11);
+var painel = ui.Panel({style:{width:'410px', padding:'12px'}});
+ui.root.widgets().reset([painel, mapa]);
+ui.root.setLayout(ui.Panel.Layout.flow('horizontal'));
+mapa.style().set('stretch', 'both');
+
+function texto(t) { return ui.Label(t,{fontSize:'12px',whiteSpace:'pre-wrap'}); }
+function titulo(t) { return ui.Label(t,{fontWeight:'bold',margin:'14px 0 5px 0'}); }
+function numero(s) {
+  s = String(s).trim().replace(',', '.');
+  return s === '' ? NaN : Number(s);
+}
+var areaAtual = null;
+var produtoAtual = null;
+var versao = 0;
+var resultado = ui.Label('Selecione uma área para começar.',{whiteSpace:'pre-wrap'});
+var legenda = ui.Panel();
+var downloads = ui.Panel();
+var infoArea = texto('');
+var dt = mapa.drawingTools();
+dt.setLinked(false);
+dt.setShown(true);
+dt.setDrawModes(['rectangle','polygon']);
+
+painel.add(ui.Label('Geoapps · Classificador',{fontSize:'21px',fontWeight:'bold',color:'#20584a'}));
+painel.add(texto('Supervisionada e não supervisionada\nIvan Pereira Marques'));
+var areaPainel = ui.Panel({style:{shown:true}});
+painel.add(ui.Checkbox({label:'1. Área de estudo (abrir/fechar)',value:true,onChange:function(v){areaPainel.style().set('shown',v);}}));
+painel.add(areaPainel);
+areaPainel.add(titulo('1. Escolha a área'));
+areaPainel.add(texto('Desenhe uma única área. No polígono, dê duplo clique para terminar.'));
+
+function invalidar() {
+  versao++; imagemAtual=null;
+  if(infoImagem)infoImagem.setValue('');
+  if(coletar)coletar.setValue(false,false);
+  invalidarModelo();mapa.layers().reset([]);camadaFundo=null;camadaPontos=null;
+  if(amostras)mostrarPontos();
+  resultado.setValue('Selecione a área e clique em Preparar imagens.');
+}
+function limparDesenho() {
+  dt.stop();
+  while(dt.layers().length() > 0) { dt.layers().remove(dt.layers().get(0)); }
+}
+function desenhar(tipo) {
+  invalidar(); areaAtual = null; infoArea.setValue(''); limparDesenho();
+  dt.layers().add(ui.Map.GeometryLayer({geometries:[],name:'Área de recorte',color:'ff6600'}));
+  dt.setShape(tipo); dt.draw();
+  resultado.setValue('Desenhe no mapa e depois clique em Preparar imagens.');
+}
+function lerDesenho() {
+  invalidar(); areaAtual = null;
+  if(dt.layers().length() && dt.layers().get(0).geometries().length()) {
+    areaAtual = ee.Geometry(dt.layers().get(0).geometries().get(0));
+    infoArea.setValue('Área desenhada selecionada.');
+  }
+}
+dt.onDraw(function() { dt.stop(); lerDesenho(); });
+dt.onEdit(lerDesenho);
+dt.onErase(lerDesenho);
+areaPainel.add(ui.Panel([
+  ui.Button('Retângulo',function(){desenhar('rectangle');}),
+  ui.Button('Polígono',function(){desenhar('polygon');})
+],ui.Panel.Layout.flow('horizontal')));
+
+areaPainel.add(texto('Ou informe os limites em WGS84: oeste < leste e sul < norte. Use sinal negativo para oeste/sul.'));
+var oeste=ui.Textbox({placeholder:'Longitude oeste',value:'-45.15'});
+var leste=ui.Textbox({placeholder:'Longitude leste',value:'-44.98'});
+var sul=ui.Textbox({placeholder:'Latitude sul',value:'-23.52'});
+var norte=ui.Textbox({placeholder:'Latitude norte',value:'-23.36'});
+// Alterar os campos invalida a seleção anterior até clicar em Usar coordenadas.
+function coordenadaAlterada() {
+  invalidar(); areaAtual=null; infoArea.setValue('Campos alterados: clique em Usar coordenadas.');
+}
+[oeste,leste,sul,norte].forEach(function(w){w.onChange(coordenadaAlterada);});
+areaPainel.add(texto('Oeste / Leste (longitude)')); areaPainel.add(oeste); areaPainel.add(leste);
+areaPainel.add(texto('Sul / Norte (latitude)')); areaPainel.add(sul); areaPainel.add(norte);
+areaPainel.add(ui.Button('Usar coordenadas',function(){
+  var w=numero(oeste.getValue()), e=numero(leste.getValue());
+  var s=numero(sul.getValue()), n=numero(norte.getValue());
+  if(![w,e,s,n].every(isFinite) || w>=e || s>=n || w< -180 || e>180 || s< -80 || n>84) {
+    resultado.setValue('Confira as coordenadas: oeste < leste; sul < norte. Esta versão aceita latitudes entre 80°S e 84°N, sem cruzar o antimeridiano.');
+    return;
+  }
+  invalidar(); limparDesenho();
+  areaAtual=ee.Geometry.Rectangle([w,s,e,n],'EPSG:4326',false);
+  dt.layers().add(ui.Map.GeometryLayer({geometries:[areaAtual],name:'Área de recorte',color:'ff6600'}));
+  infoArea.setValue('Retângulo por coordenadas selecionado.');
+  mapa.centerObject(areaAtual);
+}));
+areaPainel.add(infoArea);
+
+// ===== Entrada de limites: GeoJSON, vértices e Asset =====
+// Parsers locais: preservam anéis internos; não corrigem topologia inválida.
+function normalizarGeoJSON(obj) {
+  var poligonos=[], total=0, longitudes=[];
+  function anel(coords) {
+    if(!Array.isArray(coords)) throw new Error('Anel inválido.');
+    var r=coords.map(function(p){
+      if(!Array.isArray(p) || p.length<2 || typeof p[0]!=='number' || typeof p[1]!=='number' ||
+        !isFinite(p[0]) || !isFinite(p[1]) || p[0]<-180 || p[0]>180 || p[1]<-80 || p[1]>84)
+        throw new Error('Use longitude/latitude em WGS84, com latitude entre -80 e 84. Exporte o arquivo para EPSG:4326 no QGIS.');
+      total++;longitudes.push(p[0]);
+      if(total>10000) throw new Error('Limite de 10.000 vértices nesta entrada. Simplifique uma cópia no QGIS ou use um Asset.');
+      return [p[0],p[1]];
+    });
+    var unicos={};r.forEach(function(p){unicos[p.join(',')]=true;});
+    if(Object.keys(unicos).length<3) throw new Error('Cada anel precisa de pelo menos três vértices distintos.');
+    if(r[0][0]!==r[r.length-1][0] || r[0][1]!==r[r.length-1][1]) r.push(r[0].slice());
+    return r;
+  }
+  function poligono(coords) {
+    if(!Array.isArray(coords) || !coords.length) throw new Error('Polígono vazio.');
+    poligonos.push({type:'Polygon',coordinates:coords.map(anel)});
+  }
+  function visitar(o) {
+    if(!o || typeof o!=='object') throw new Error('GeoJSON vazio ou inválido.');
+    if(o.crs) {
+      var nome=o.crs.properties && o.crs.properties.name;
+      if(!nome || !/(4326|CRS84)$/i.test(nome)) throw new Error('GeoJSON com CRS diferente de WGS84. Reexporte para EPSG:4326.');
+    }
+    if(o.type==='FeatureCollection') {
+      if(!Array.isArray(o.features)) throw new Error('FeatureCollection sem features.');
+      o.features.forEach(visitar);
+    } else if(o.type==='Feature') visitar(o.geometry);
+    else if(o.type==='Polygon') poligono(o.coordinates);
+    else if(o.type==='MultiPolygon') {
+      if(!Array.isArray(o.coordinates)) throw new Error('MultiPolygon inválido.');
+      o.coordinates.forEach(poligono);
+    } else throw new Error('Aceitos apenas Polygon/MultiPolygon, em geometria, Feature ou FeatureCollection. Pontos e linhas não delimitam um recorte.');
+  }
+  visitar(obj);
+  if(!poligonos.length) throw new Error('Nenhum polígono encontrado.');
+  if(Math.max.apply(null,longitudes)-Math.min.apply(null,longitudes)>180)
+    throw new Error('Esta versão não aceita áreas que cruzam o antimeridiano.');
+  return poligonos;
+}
+function lerVertices(textoVertices) {
+  var t=String(textoVertices).trim();
+  // Aceita cabeçalho opcional longitude,latitude ou lon,lat.
+  t=t.replace(/^(longitude|lon)\s*[,;\t ]\s*(latitude|lat)\s*/i,'');
+  // Separar linhas por ; evita perda de separador ao colar em caixa de linha única.
+  var tokens=t.split(/[\s,;]+/).filter(function(x){return x!=='';});
+  if(tokens.length<6 || tokens.length%2!==0) throw new Error('Informe pares longitude,latitude. São necessários pelo menos três vértices.');
+  var pts=[];
+  for(var i=0;i<tokens.length;i+=2) {
+    var x=Number(tokens[i]),y=Number(tokens[i+1]);
+    if(!isFinite(x)||!isFinite(y)) throw new Error('Lista inválida. Use apenas duas colunas, sem ID, altitude ou graus/minutos/segundos.');
+    pts.push([x,y]);
+  }
+  return normalizarGeoJSON({type:'Polygon',coordinates:[pts]});
+}
+function geometriaDosPoligonos(poligonos) {
+  return ee.FeatureCollection(poligonos.map(function(g){
+    return ee.Feature(ee.Geometry(g,'EPSG:4326',false));
+  })).geometry(1); // união das feições; preserva buracos não cobertos por outra feição
+}
+function receberArea(geometria,descricao) {
+  invalidar();areaAtual=null;infoArea.setValue('Validando '+descricao+'…');
+  limparDesenho();
+  var id=versao;
+  geometria.area(1).evaluate(function(m2,erro){
+    if(id!==versao)return;
+    if(erro || !m2 || m2<=0) {
+      infoArea.setValue('Importação não concluída.');
+      resultado.setValue('Não foi possível usar o limite: '+(erro||'área vazia ou inválida')+'. Confira a geometria e, para Assets, as permissões.');return;
+    }
+    areaAtual=geometria;
+    dt.layers().add(ui.Map.GeometryLayer({geometries:[areaAtual],name:'Limite importado',color:'ff6600'}));
+    mapa.centerObject(areaAtual);
+    infoArea.setValue(descricao+' | '+(m2/1e6).toFixed(2)+' km²');
+    resultado.setValue('Limite carregado. Confira no mapa e clique em Preparar imagens.');
+  });
+}
+function entradaModificada() {
+  invalidar();areaAtual=null;infoArea.setValue('Entrada alterada: clique no botão de importar correspondente.');
+}
+var extras=ui.Panel({style:{shown:false}});
+areaPainel.add(ui.Checkbox({label:'Importar limite: GeoJSON, vértices ou Asset',value:false,
+  onChange:function(v){extras.style().set('shown',v);}}));
+areaPainel.add(extras);
+extras.add(texto('GeoJSON: no QGIS, Export > Save Features As… > GeoJSON, CRS EPSG:4326. Abra o arquivo como texto, copie tudo e cole abaixo. Aceita várias feições e buracos.'));
+var campoJSON=ui.Textbox({placeholder:'Cole o conteúdo do GeoJSON aqui',onChange:entradaModificada,style:{stretch:'horizontal'}});
+extras.add(campoJSON);
+extras.add(ui.Button('Importar GeoJSON',function(){
+  try {
+    var t=campoJSON.getValue().trim().replace(/^\uFEFF/,'');
+    if(t.length>2000000)throw new Error('Texto muito grande. Use um Asset ou simplifique uma cópia.');
+    receberArea(geometriaDosPoligonos(normalizarGeoJSON(JSON.parse(t))),'GeoJSON');
+  } catch(e){resultado.setValue('GeoJSON não importado: '+e.message);}
+}));
+extras.add(texto('Vértices em ordem ao redor do contorno: longitude,latitude; longitude,latitude. Use ponto decimal. Apenas um contorno, sem buracos; para buracos, use GeoJSON.'));
+var campoVertices=ui.Textbox({placeholder:'-43.75,-18.35; -43.50,-18.35; -43.55,-18.15',onChange:entradaModificada,style:{stretch:'horizontal'}});
+extras.add(campoVertices);
+extras.add(texto('Pode colar duas colunas de uma planilha (longitude e latitude). Se as quebras de linha forem removidas pelo navegador, separe os pares com ponto e vírgula. O polígono é fechado automaticamente.'));
+extras.add(ui.Button('Importar vértices',function(){
+  try {receberArea(geometriaDosPoligonos(lerVertices(campoVertices.getValue())),'Lista de vértices');}
+  catch(e){resultado.setValue('Lista não importada: '+e.message);}
+}));
+extras.add(texto('SHP já enviado aos Assets: informe o ID da tabela de polígonos. No App publicado, compartilhe o Asset com o App ou torne-o público somente se isso for apropriado.'));
+var campoAsset=ui.Textbox({placeholder:'projects/seu-projeto/assets/seu_limite',onChange:entradaModificada,style:{stretch:'horizontal'}});
+extras.add(campoAsset);
+extras.add(ui.Button('Usar Asset de polígonos',function(){
+  var caminho=campoAsset.getValue().trim();
+  if(!/^(projects\/[^/]+\/assets\/|users\/[^/]+\/).+/.test(caminho)) {
+    resultado.setValue('Informe o ID do Asset, não o link do navegador nem o caminho do arquivo no computador.');return;
+  }
+  invalidar();areaAtual=null;
+  var id=versao;
+  resultado.setValue('Verificando a tabela do Asset…');
+  var fc=ee.FeatureCollection(caminho);
+  fc.map(function(f){return f.set('_tipo_recorte',f.geometry().type());})
+    .aggregate_histogram('_tipo_recorte').evaluate(function(tipos,erro){
+      if(id!==versao)return;
+      if(erro){resultado.setValue('Asset indisponível: '+erro);return;}
+      var nomes=Object.keys(tipos||{});
+      if(!nomes.length || nomes.some(function(t){return t!=='Polygon' && t!=='MultiPolygon';})) {
+        resultado.setValue('Use uma tabela não vazia contendo apenas Polygon/MultiPolygon.');return;
+      }
+      receberArea(fc.geometry(1),'Asset de polígonos');
+    });
+}));
+extras.add(texto('Não há upload direto de .shp/.zip nesta interface: converta para GeoJSON ou importe o SHP nos Assets.'));
+
+
+
+var imagemAtual=null,modeloVersao=0,downloadVersao=0,importVersao=0;
+var amostras=[],classes=[],proximoPonto=1,camadaPontos=null,camadaResultado=null;
+var CORES=['2474ff','238b45','d73027','ffd92f','984ea3','ff7f00','00bfc4','a65628','f781bf','666666','8dd3c7','b3de69','80b1d3','fb8072','bebada','ccebc5','bc80bd','fccde5','b15928','1b9e77'];
+var COMUNS=['BLUE','GREEN','RED','NIR','SWIR1','SWIR2'];
+var S2NOMES=COMUNS.concat(['RE1','RE2','RE3','NIR_NARROW']);
+var SENSORES={
+ 'Landsat 8':{id:'LANDSAT/LC08/C02/T1_L2',inicio:'2013-03-18'},
+ 'Landsat 9':{id:'LANDSAT/LC09/C02/T1_L2',inicio:'2021-10-31'},
+ 'Sentinel-2':{id:'COPERNICUS/S2_SR_HARMONIZED',inicio:'2017-03-28'}
+};
+function secao(t){painel.add(titulo(t));var p=ui.Panel();painel.add(p);return p;}
+function invalidarModelo(){
+ modeloVersao++;downloadVersao++;produtoAtual=null;
+ downloads.clear();legenda.clear();if(relatorio)relatorio.clear();
+ if(camadaResultado){mapa.layers().remove(camadaResultado);camadaResultado=null;}
+}
+function mudarModelo(){invalidarModelo();resultado.setValue('Configuração alterada. Classifique novamente.');}
+function dataValida(s){var d=new Date(s+'T00:00:00Z');return (/^\d{4}-\d{2}-\d{2}$/).test(s)&&isFinite(d.getTime())&&d.toISOString().slice(0,10)===s;}
+function inteiro(s,min,max,nome){var n=numero(s);if(!isFinite(n)||n%1||n<min||n>max)throw new Error(nome+': use inteiro entre '+min+' e '+max+'.');return n;}
+
+var dadosPainel=secao('2. Imagens e bandas');
+var sensor=ui.Select({items:Object.keys(SENSORES),value:'Sentinel-2',onChange:function(){invalidar();pixel.setValue(sensor.getValue()==='Sentinel-2'?'10':'30',false);}});
+var inicio=ui.Textbox({value:'2024-01-01',onChange:invalidar});
+var fim=ui.Textbox({value:'2024-12-31',onChange:invalidar});
+var nuvens=ui.Slider({min:0,max:100,value:50,step:5,onChange:invalidar,style:{stretch:'horizontal'}});
+var conjunto=ui.Select({items:['Visível + NIR (4 bandas)','Visível + NIR + SWIR (6 bandas)'],value:'Visível + NIR (4 bandas)',onChange:function(){invalidar();if(conjunto.getValue().indexOf('6 bandas')>=0&&pixel.getValue()==='10')pixel.setValue('20',false);}});
+var pixel=ui.Select({items:['10','20','30','60','90','120','250'],value:'10',onChange:invalidar});
+var minimoObs=ui.Select({items:['1','2','3','5'],value:'1',onChange:invalidar});
+var fundo=ui.Select({items:['Cor natural','Infravermelho NIR/RED/GREEN'],value:'Cor natural',onChange:function(){if(imagemAtual)mostrarFundo();}});
+dadosPainel.add(sensor);dadosPainel.add(texto('Data inicial / final incluída (AAAA-MM-DD)'));dadosPainel.add(inicio);dadosPainel.add(fim);
+dadosPainel.add(texto('Nuvens da cena/grânulo (%) — além da máscara por pixel'));dadosPainel.add(nuvens);
+dadosPainel.add(conjunto);dadosPainel.add(texto('Pixel de classificação e download (m)'));dadosPainel.add(pixel);
+dadosPainel.add(texto('Mínimo de observações válidas'));dadosPainel.add(minimoObs);dadosPainel.add(fundo);
+dadosPainel.add(texto('Reflectância de superfície, mediana temporal. Landsat ≥30 m; Sentinel ≥10 m com 4 bandas ou ≥20 m com SWIR. Períodos longos podem misturar mudanças de cobertura.'));
+dadosPainel.add(ui.Button({label:'Preparar imagens',onClick:prepararImagens,style:{stretch:'horizontal',fontWeight:'bold'}}));
+var infoImagem=texto('');dadosPainel.add(infoImagem);
+function prepararLandsat(img,c){
+  var qa=img.select('QA_PIXEL').bitwiseAnd(63).eq(0);
+  var sat=img.select('QA_RADSAT').eq(0);
+  var out=img.select(['SR_B2','SR_B3','SR_B4','SR_B5','SR_B6','SR_B7'],COMUNS);
+  if(c.base==='Reflectância')out=out.multiply(0.0000275).add(-0.2);
+  if(c.qa)out=out.updateMask(qa.and(sat));
+  return out.copyProperties(img,['system:time_start','system:index']);
+}
+function prepararSentinel(img,c){
+  var scl=img.select('SCL');
+  // Excluir NoData, defeituosos, sombra, nuvem média/alta, cirrus e neve.
+  // Classe 2 (pixels escuros) é mantida; limiar >0 é separado e configurável.
+  var mask=scl.neq(0).and(scl.neq(1)).and(scl.neq(3)).and(scl.neq(8))
+    .and(scl.neq(9)).and(scl.neq(10)).and(scl.neq(11));
+  return img.select(['B2','B3','B4','B8','B11','B12','B5','B6','B7','B8A'],S2NOMES)
+    .multiply(0.0001).updateMask(c.qa?mask:ee.Image.constant(1))
+    .copyProperties(img,['system:time_start','system:index']);
+}
+function configImagens(){
+ if(!areaAtual)throw new Error('Selecione uma área primeiro.');
+ var c={sensor:sensor.getValue(),inicio:inicio.getValue().trim(),fim:fim.getValue().trim(),nuvens:nuvens.getValue(),escala:Number(pixel.getValue()),minObs:Number(minimoObs.getValue()),base:'Reflectância',qa:true};
+ c.bandas=conjunto.getValue().indexOf('6 bandas')>=0?COMUNS:COMUNS.slice(0,4);
+ if(!dataValida(c.inicio)||!dataValida(c.fim)||c.inicio>c.fim)throw new Error('Confira as datas AAAA-MM-DD.');
+ if(c.fim<SENSORES[c.sensor].inicio)throw new Error('Sensor disponível a partir de '+SENSORES[c.sensor].inicio+'.');
+ if((Date.parse(c.fim)-Date.parse(c.inicio))/86400000>1830)throw new Error('Use período de até cinco anos.');
+ var min=c.sensor==='Sentinel-2'?(c.bandas.length===6?20:10):30;
+ if(c.escala<min)throw new Error('Para essas bandas, escolha pixel de pelo menos '+min+' m.');
+ return c;
+}
+function prepararImagens(){
+ var c;try{c=configImagens();}catch(e){resultado.setValue(e.message);return;}
+ invalidar();var id=versao,area=areaAtual;infoImagem.setValue('');resultado.setValue('Buscando imagens…');
+ ee.Dictionary({area:area.area(10).divide(1e6),centro:area.centroid(10).transform('EPSG:4326',10).coordinates(),bounds:area.bounds(10,'EPSG:4326').coordinates()}).evaluate(function(a,err){
+  if(id!==versao)return;if(err){resultado.setValue('Erro no limite: '+err);return;}
+  var xs=a.bounds[0].map(function(v){return v[0];}),ys=a.bounds[0].map(function(v){return v[1];});
+  if(!(a.area>0&&a.area<=100000)||Math.max.apply(null,xs)-Math.min.apply(null,xs)>6||Math.min.apply(null,ys)<-80||Math.max.apply(null,ys)>84){resultado.setValue('Use área local até 100.000 km², extensão ≤6° de longitude, entre 80°S e 84°N.');return;}
+  c.crs='EPSG:'+((a.centro[1]>=0?32600:32700)+Math.max(1,Math.min(60,Math.floor((a.centro[0]+180)/6)+1)));
+  c.km2=a.area;
+  var s2=c.sensor==='Sentinel-2',raw=ee.ImageCollection(SENSORES[c.sensor].id).filterBounds(area).filterDate(c.inicio,ee.Date(c.fim).advance(1,'day')).filter(ee.Filter.lte(s2?'CLOUDY_PIXEL_PERCENTAGE':'CLOUD_COVER',c.nuvens));
+  raw.size().evaluate(function(n,err2){
+   if(id!==versao)return;if(err2||!n||n>1000){resultado.setValue(err2?'Erro: '+err2:(!n?'Nenhuma cena: ajuste datas/nuvens.':n+' cenas: reduza período/área (limite 1000).'));return;}
+   c.cenas=n;var proj=ee.Projection(c.crs).atScale(c.escala);
+   var col=raw.map(function(im){
+    im=ee.Image(im);
+    var preparada=s2?prepararSentinel(im,c):prepararLandsat(im,c);
+    var img=ee.Image(preparada).select(c.bandas);
+    return img.updateMask(img.mask().reduce(ee.Reducer.min()));
+   });
+   var count=col.select(c.bandas[0]).count();
+   var img=col.median().setDefaultProjection(proj).updateMask(count.gte(c.minObs)).clip(area);
+   resultado.setValue('Calculando contraste da imagem de referência…');
+   img.select(['BLUE','GREEN','RED','NIR']).reduceRegion({reducer:ee.Reducer.percentile([2,98]),geometry:area,crs:c.crs,scale:Math.max(90,c.escala),maxPixels:300000,bestEffort:true,tileScale:4}).evaluate(function(st,err3){
+    if(id!==versao)return;
+    if(err3||!st||st.RED_p2===null||st.RED_p2===undefined){resultado.setValue('Sem dados válidos ou erro: '+(err3||'reveja filtros.'));return;}
+    imagemAtual={imagem:img,area:area,config:c,stats:st};
+    mostrarFundo();mostrarPontos();
+    infoImagem.setValue(c.sensor+' | '+n+' cenas | '+a.area.toFixed(1)+' km²\n'+c.bandas.join(', ')+' | '+c.escala+' m | '+c.crs);
+    resultado.setValue('Imagem pronta. Escolha o método; no supervisionado, crie classes e marque pontos.');
+   });
+  });
+ });
+}
+var camadaFundo=null;
+function mostrarFundo(){
+ if(!imagemAtual)return;var p=imagemAtual,bs=fundo.getValue()==='Cor natural'?['RED','GREEN','BLUE']:['NIR','RED','GREEN'];
+ var mins=bs.map(function(b){return p.stats[b+'_p2'];}),maxs=bs.map(function(b,i){return Math.max(p.stats[b+'_p98'],mins[i]+0.0001);});
+ if(camadaFundo)mapa.layers().remove(camadaFundo);
+ camadaFundo=ui.Map.Layer(p.imagem,{bands:bs,min:mins,max:maxs},'Imagem de referência',true);
+ mapa.layers().insert(0,camadaFundo);
+}
+
+var metodoPainel=secao('3. Método');
+var metodo=ui.Select({items:['Não supervisionada — K-means','Não supervisionada — K automático','Supervisionada — Random Forest'],value:'Não supervisionada — K-means',onChange:function(){mudarModelo();atualizarModo();}});
+metodoPainel.add(metodo);
+var naoSup=ui.Panel(),sup=ui.Panel();metodoPainel.add(naoSup);metodoPainel.add(sup);
+var kCampo=ui.Textbox({value:'15',onChange:mudarModelo}),kMin=ui.Textbox({value:'2',onChange:mudarModelo}),kMax=ui.Textbox({value:'15',onChange:mudarModelo});
+var nPixels=ui.Textbox({value:'5000',onChange:mudarModelo});
+naoSup.add(texto('K fixo (2–30)'));naoSup.add(kCampo);naoSup.add(texto('K automático: mínimo / máximo (2–30)'));naoSup.add(kMin);naoSup.add(kMax);
+naoSup.add(texto('Pixels para treinar os agrupamentos (500–20000)'));naoSup.add(nPixels);
+naoSup.add(texto('K automático escolhe o número de grupos pelo critério Calinski-Harabasz, dentro da faixa. Cada grupo representa semelhança espectral; não significa automaticamente água, vegetação ou minério.'));
+var arvores=ui.Select({items:['100','200','300'],value:'100',onChange:mudarModelo});sup.add(texto('Árvores do Random Forest'));sup.add(arvores);
+var validacao=ui.Select({items:['Estratificada por classe','Sem validação — 100% treino','Blocos espaciais ~70/30','Treino/validação definidos nos pontos'],value:'Estratificada por classe',onChange:function(){mudarModelo();atualizarDivisaoUI();}});
+sup.add(validacao);
+sup.add(texto('Sem validação: usa 100% dos pixels válidos no treino e não calcula acurácia, matriz ou F1.'));
+var painelBloco=ui.Panel(),painelPercentuais=ui.Panel();sup.add(painelPercentuais);sup.add(painelBloco);
+var opcoesPercentuais=['10','20','30','40','50','60','65','70','75','80','85','90','95'];
+var percentualPadrao=ui.Select({items:opcoesPercentuais,value:'70'});
+painelPercentuais.add(texto('Treino (%) padrão para novas classes'));painelPercentuais.add(percentualPadrao);
+painelPercentuais.add(ui.Button('Aplicar percentual acima a todas as classes',function(){
+ classes.forEach(function(c){c.treinoPct=Number(percentualPadrao.getValue());});importVersao++;mudarModelo();atualizarPercentuais();
+}));
+painelPercentuais.add(texto('Ajuste cada classe abaixo. Divisão aleatória reprodutível por pixel único: mínimo 3 pixels de treino e 1 de validação. Com menos de 4 pixels válidos, o treino é bloqueado e a classe é indicada. Percentuais reais podem mudar com arredondamento/mínimos.'));
+painelPercentuais.add(texto('Esta opção NÃO separa espacialmente pontos vizinhos. Para avaliar generalização espacial, use a alternativa por blocos; ela não garante percentuais nem presença de todas as classes na validação.'));
+var listaPercentuais=ui.Panel();painelPercentuais.add(listaPercentuais);
+var bloco=ui.Textbox({value:'1000',onChange:mudarModelo});painelBloco.add(texto('Lado do bloco espacial em metros (≥3 pixels)'));painelBloco.add(bloco);
+painelBloco.add(texto('Por blocos: ~70/30 global, sem percentual por classe. Distribua cada classe por vários blocos. As bordas ainda podem ter autocorrelação.'));
+function atualizarDivisaoUI(){
+ painelPercentuais.style().set('shown',validacao.getValue()==='Estratificada por classe');
+ painelBloco.style().set('shown',validacao.getValue()==='Blocos espaciais ~70/30');
+}
+function atualizarPercentuais(){
+ listaPercentuais.clear();
+ if(!classes.length)listaPercentuais.add(texto('Crie ou importe classes na seção 4.'));
+ classes.forEach(function(c){
+  if(c.treinoPct===undefined)c.treinoPct=Number(percentualPadrao.getValue());
+  var campo=ui.Select({items:opcoesPercentuais,value:String(c.treinoPct),onChange:function(v){c.treinoPct=Number(v);importVersao++;mudarModelo();}});
+  listaPercentuais.add(ui.Panel([texto(c.id+' — '+c.nome+' | treino (%)'),campo],ui.Panel.Layout.flow('horizontal')));
+ });
+}
+var seed=ui.Textbox({value:'123',onChange:mudarModelo});metodoPainel.add(texto('Semente (repetibilidade da amostragem e RF/K-means)'));metodoPainel.add(seed);
+metodoPainel.add(texto('Cascade K automático não expõe semente própria; a semente acima controla sua amostra de entrada.'));
+
+var classesPainel=secao('4. Classes e amostras — supervisionada');
+var criandoClasse=true;
+var estadoClasse=texto('NOVA CLASSE · 1. Nome → 2. Cor → 3. Adicionar');
+var nomeClasse=ui.Textbox({placeholder:'Ex.: Água, Floresta, Areia, Solo exposto'});
+var corClasse=ui.Textbox({value:'#2474ff',placeholder:'#RRGGBB'});
+var seletorClasse=ui.Select({items:[],placeholder:'Selecione uma classe',onChange:function(v){var c=classePorId(Number(v));if(c){criandoClasse=false;nomeClasse.setValue(c.nome,false);definirCor(c.cor);atualizarModoClasse();}}});
+classesPainel.add(texto('Até 20 classes, definidas por você. IDs entre 1 e 20; 0 reservado a ausência de dados.'));
+classesPainel.add(ui.Button('＋ Nova classe',iniciarNovaClasse));
+classesPainel.add(texto('Ou selecione uma classe existente para editar e coletar pontos:'));
+classesPainel.add(seletorClasse);classesPainel.add(estadoClasse);
+classesPainel.add(texto('Nome da classe'));classesPainel.add(nomeClasse);
+// Seletor local HSV: imagens embutidas, sem processamento do servidor.
+var previaCor=ui.Label('Cor escolhida',{backgroundColor:'#2474ff',color:'#ffffff',padding:'10px',margin:'4px 0'});
+classesPainel.add(previaCor);
+var ajudaCorClasse=texto('Escolha a cor e clique em Adicionar classe para criar.');
+classesPainel.add(ajudaCorClasse);
+var editorCor=ui.Panel({style:{shown:false,backgroundColor:'#f5f7fa',padding:'10px',margin:'4px 0',border:'1px solid #dce1e8'}});
+var hsvRascunho={h:218,s:0.86,v:1},celulasCor=[];
+function hsvHex(h,s,v){
+ h=((h%360)+360)%360;s=Math.max(0,Math.min(1,s));v=Math.max(0,Math.min(1,v));
+ var c=v*s,x=c*(1-Math.abs((h/60)%2-1)),m=v-c,rgb;
+ if(h<60)rgb=[c,x,0];else if(h<120)rgb=[x,c,0];else if(h<180)rgb=[0,c,x];else if(h<240)rgb=[0,x,c];else if(h<300)rgb=[x,0,c];else rgb=[c,0,x];
+ return rgb.map(function(t){return ('0'+Math.round((t+m)*255).toString(16)).slice(-2);}).join('');
+}
+function hexHsv(hex){
+ var a=[0,2,4].map(function(i){return parseInt(hex.slice(i,i+2),16)/255;}),max=Math.max.apply(null,a),min=Math.min.apply(null,a),d=max-min,h=0;
+ if(d){if(max===a[0])h=60*(((a[1]-a[2])/d)%6);else if(max===a[1])h=60*((a[2]-a[0])/d+2);else h=60*((a[0]-a[1])/d+4);}
+ return {h:(h+360)%360,s:max?d/max:0,v:max};
+}
+function contrasteTexto(hex){var rgb=[0,2,4].map(function(i){return parseInt(hex.slice(i,i+2),16);});return .299*rgb[0]+.587*rgb[1]+.114*rgb[2]>145?'#17202a':'#ffffff';}
+function definirCor(hex){
+ var cor=corValida(hex);corClasse.setValue('#'+cor,false);
+ previaCor.style().set({backgroundColor:'#'+cor,color:contrasteTexto(cor)});previaCor.setValue('Cor escolhida: #'+cor.toUpperCase());
+ editorCor.style().set('shown',false);
+}
+classesPainel.add(ui.Button({label:'Escolher cor…',onClick:function(){
+ hsvRascunho=hexHsv(corValida(corClasse.getValue()));
+ anteriorCor.style().set('backgroundColor',corClasse.getValue());
+ editorCor.style().set('shown',true);atualizarEditorCor();
+},style:{stretch:'horizontal',margin:'4px 0'}}));
+classesPainel.add(editorCor);
+editorCor.add(ui.Label('SELECIONAR COR',{fontWeight:'bold',fontSize:'11px',color:'#526172',margin:'0 0 8px 0'}));
+editorCor.add(texto('Clique no degradê. Ajuste o brilho e, se quiser, refine o tom e a saturação.'));
+// Imagens embutidas: o fundo interno do ui.Button encobre backgroundColor.
+// imageUrl substitui o botão de texto por uma imagem, sem chamadas ao servidor.
+function imagemAmostraCor(hex,selecionada){
+ var svg='<svg xmlns="http://www.w3.org/2000/svg" width="17" height="18" viewBox="0 0 17 18">'+
+  '<rect width="17" height="18" fill="#'+hex+'"/>'+
+  (selecionada?'<circle cx="8.5" cy="9" r="4" fill="none" stroke="white" stroke-width="2"/><circle cx="8.5" cy="9" r="5.5" fill="none" stroke="black" stroke-width="1"/>':'')+'</svg>';
+ return 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+}
+var gradeCor=ui.Panel({style:{margin:'4px 0',padding:'0'}});editorCor.add(gradeCor);
+for(var lin=0;lin<9;lin++){
+ var row=ui.Panel({layout:ui.Panel.Layout.flow('horizontal'),style:{margin:'0',padding:'0'}});
+ for(var col=0;col<18;col++)(function(l,c){
+  var h=c*20,sat=1-l/8;
+  var btn=ui.Button({label:'#'+hsvHex(h,sat,1),imageUrl:imagemAmostraCor(hsvHex(h,sat,1),false),onClick:function(){hsvRascunho.h=h;hsvRascunho.s=sat;atualizarEditorCor();},style:{width:'17px',height:'18px',margin:'0',padding:'0',border:'0px',fontSize:'9px',backgroundColor:'#'+hsvHex(h,sat,1)}});
+  celulasCor.push({botao:btn,h:h,s:sat});row.add(btn);
+ })(lin,col);
+ gradeCor.add(row);
+}
+var brilhoCor=ui.Slider({min:0,max:100,value:100,step:1,onChange:function(v){hsvRascunho.v=v/100;atualizarEditorCor();},style:{stretch:'horizontal',margin:'0'}});
+var tomCor=ui.Slider({min:0,max:359,value:218,step:1,onChange:function(v){hsvRascunho.h=v;atualizarEditorCor();},style:{stretch:'horizontal',margin:'0'}});
+var saturacaoCor=ui.Slider({min:0,max:100,value:86,step:1,onChange:function(v){hsvRascunho.s=v/100;atualizarEditorCor();},style:{stretch:'horizontal',margin:'0'}});
+editorCor.add(texto('Brilho · preto ↔ claro'));editorCor.add(brilhoCor);
+var detalhesCor=ui.Panel({style:{shown:false}});detalhesCor.add(texto('Tom (0–359°)'));detalhesCor.add(tomCor);detalhesCor.add(texto('Saturação · cinza ↔ cor viva'));detalhesCor.add(saturacaoCor);
+editorCor.add(ui.Checkbox({label:'Ajuste fino',value:false,onChange:function(v){detalhesCor.style().set('shown',v);}}));editorCor.add(detalhesCor);
+var anteriorCor=ui.Label('Anterior',{backgroundColor:'#2474ff',color:'#ffffff',padding:'12px',margin:'4px 2px',width:'125px',textAlign:'center'});
+var novaCor=ui.Label('Nova',{backgroundColor:'#2474ff',color:'#ffffff',padding:'12px',margin:'4px 2px',width:'125px',textAlign:'center'});
+editorCor.add(ui.Panel([anteriorCor,novaCor],ui.Panel.Layout.flow('horizontal')));
+function atualizarEditorCor(){
+ var hex=hsvHex(hsvRascunho.h,hsvRascunho.s,hsvRascunho.v);
+ brilhoCor.setValue(Math.round(hsvRascunho.v*100),false);tomCor.setValue(Math.round(hsvRascunho.h)%360,false);saturacaoCor.setValue(Math.round(hsvRascunho.s*100),false);
+ novaCor.setValue('Nova · #'+hex.toUpperCase());novaCor.style().set({backgroundColor:'#'+hex,color:contrasteTexto(hex)});
+ anteriorCor.style().set('color',contrasteTexto(corValida(corClasse.getValue())));
+ celulasCor.forEach(function(c){var v=hsvHex(c.h,c.s,hsvRascunho.v),sel=Math.round(hsvRascunho.h/20)%18===c.h/20&&Math.round((1-hsvRascunho.s)*8)===(1-c.s)*8;
+ c.botao.setImageUrl(imagemAmostraCor(v,sel));c.botao.setLabel('#'+v.toUpperCase());});
+}
+editorCor.add(ui.Panel([
+ ui.Button({label:'Usar cor',onClick:function(){aplicarCorClasse(hsvHex(hsvRascunho.h,hsvRascunho.s,hsvRascunho.v));},style:{fontWeight:'bold',color:'#1765c1'}}),
+ ui.Button('Cancelar',function(){editorCor.style().set('shown',false);})
+],ui.Panel.Layout.flow('horizontal')));
+var hexPanel=ui.Panel({style:{shown:false}});hexPanel.add(corClasse);
+classesPainel.add(ui.Checkbox({label:'Digitar hexadecimal (opcional)',value:false,onChange:function(v){hexPanel.style().set('shown',v);}}));classesPainel.add(hexPanel);
+corClasse.onChange(function(v){try{aplicarCorClasse(v);}catch(e){resultado.setValue(e.message);}});
+definirCor('2474ff');
+// Confirmação explícita do seletor: salva na classe, não somente na prévia.
+// definirCor permanece sem efeitos na classe ao navegar entre classes.
+function aplicarCorClasse(hex){
+ var cor=corValida(hex),c=classePorId(Number(seletorClasse.getValue()));
+ definirCor(cor);
+ if(!criandoClasse&&c&&c.cor!==cor){
+  c.cor=cor;importVersao++;mudarModelo();mostrarPontos();
+  resultado.setValue('Cor salva para '+c.nome+'. Clique em Classificar para atualizar o resultado.');
+ }
+}
+function atualizarModoClasse(){
+ estadoClasse.setValue(criandoClasse?'NOVA CLASSE · 1. Nome → 2. Cor → 3. Adicionar':'EDITANDO · '+nomeClasse.getValue());
+ ajudaCorClasse.setValue(criandoClasse?'Escolha a cor e clique em Adicionar classe para criar.':'Usar cor salva nesta classe. Para mudar o nome, clique em Salvar nome.');
+ if(botaoAdicionarClasse)botaoAdicionarClasse.style().set('shown',criandoClasse);
+ if(botaoSalvarClasse)botaoSalvarClasse.style().set('shown',!criandoClasse);
+ if(botaoExcluirClasse)botaoExcluirClasse.style().set('shown',!criandoClasse);
+}
+function iniciarNovaClasse(){
+ criandoClasse=true;
+ if(coletar)coletar.setValue(false,false);
+ seletorClasse.setValue(null,false);
+ nomeClasse.setValue('',false);
+ var id=1;while(classePorId(id))id++;
+ definirCor(CORES[(id-1)%CORES.length]);
+ atualizarModoClasse();
+}
+function classePorId(id){return classes.filter(function(c){return c.id===id;})[0];}
+function corValida(v){var x=String(v).trim().replace(/^#/,'');if(!/^[0-9a-fA-F]{6}$/.test(x))throw new Error('Cor: use seis dígitos hexadecimais, como #2474ff.');return x.toLowerCase();}
+function atualizarClasses(escolhida){
+ seletorClasse.items().reset(classes.map(function(c){return {label:c.id+' — '+c.nome,value:String(c.id)};}));
+ if(classes.length)seletorClasse.setValue(String(escolhida||classes[0].id),true);else iniciarNovaClasse();
+ mostrarPontos();atualizarPercentuais();
+}
+var botaoAdicionarClasse=ui.Button('Adicionar classe',function(){
+ if(!criandoClasse)return;
+ try{var nome=nomeClasse.getValue().trim(),cor=corValida(corClasse.getValue());if(!nome||nome.length>60)throw new Error('Nome: 1 a 60 caracteres.');
+  if(classes.some(function(c){return c.nome.toLowerCase()===nome.toLowerCase();}))throw new Error('Já existe uma classe com esse nome.');
+  var id=1;while(classePorId(id))id++;if(id>20)throw new Error('Limite de 20 classes.');
+  classes.push({id:id,nome:nome,cor:cor,treinoPct:Number(percentualPadrao.getValue())});importVersao++;mudarModelo();atualizarClasses(id);
+ }catch(e){resultado.setValue(e.message);}
+});
+var botaoSalvarClasse=ui.Button('Salvar nome',function(){
+ if(criandoClasse)return;
+ try{var c=classePorId(Number(seletorClasse.getValue())),nome=nomeClasse.getValue().trim(),cor=corValida(corClasse.getValue());
+  if(!c)throw new Error('Selecione uma classe.');if(!nome||nome.length>60)throw new Error('Nome: 1 a 60 caracteres.');
+  if(classes.some(function(x){return x.id!==c.id&&x.nome.toLowerCase()===nome.toLowerCase();}))throw new Error('Nome já utilizado.');
+  c.nome=nome;c.cor=cor;importVersao++;mudarModelo();atualizarClasses(c.id);
+ }catch(e){resultado.setValue(e.message);}
+});
+var botaoExcluirClasse=ui.Button('Excluir classe sem amostras',function(){
+ if(criandoClasse)return;
+ var id=Number(seletorClasse.getValue());if(amostras.some(function(p){return p.classe===id;})){resultado.setValue('Remova primeiro os pontos dessa classe.');return;}
+ classes=classes.filter(function(c){return c.id!==id;});importVersao++;mudarModelo();atualizarClasses();
+});
+classesPainel.add(botaoAdicionarClasse);
+classesPainel.add(botaoSalvarClasse);
+classesPainel.add(botaoExcluirClasse);
+atualizarModoClasse();
+var papel=ui.Select({items:['treino','validacao'],value:'treino'});
+classesPainel.add(texto('Papel dos próximos pontos (usado somente na validação manual)'));classesPainel.add(papel);
+var coletar=ui.Checkbox({label:'Marcar pontos no mapa (desmarque para navegar)',value:false,onChange:function(v){dt.stop();if(v&&!classePorId(Number(seletorClasse.getValue()))){coletar.setValue(false,false);resultado.setValue('Crie e selecione uma classe primeiro.');}else resultado.setValue(v?'Clique em locais representativos e homogêneos.':'Coleta pausada.');}});
+classesPainel.add(coletar);
+mapa.onClick(function(pos){
+ if(!coletar.getValue())return;var c=classePorId(Number(seletorClasse.getValue()));
+ if(!c)return;if(!imagemAtual){resultado.setValue('Prepare as imagens antes de coletar.');return;}
+ if(amostras.length>=3000){resultado.setValue('Limite de 3000 pontos.');return;}
+ amostras.push({id:proximoPonto++,lon:pos.lon,lat:pos.lat,classe:c.id,papel:papel.getValue()});importVersao++;invalidarModelo();mostrarPontos();
+ resultado.setValue('Ponto adicionado: '+c.nome+'. A validade do pixel será verificada ao classificar.');
+});
+var contagens=texto('Nenhuma amostra.');classesPainel.add(contagens);
+classesPainel.add(ui.Button('Desfazer último ponto',function(){amostras.pop();importVersao++;mudarModelo();mostrarPontos();}));
+var confirmarLimpeza=ui.Checkbox('Confirmo remover todos os pontos da classe selecionada',false);
+classesPainel.add(confirmarLimpeza);classesPainel.add(ui.Button('Remover pontos da classe',function(){
+ if(!confirmarLimpeza.getValue()){resultado.setValue('Marque a confirmação de remoção dos pontos.');return;}
+ var id=Number(seletorClasse.getValue());amostras=amostras.filter(function(p){return p.classe!==id;});confirmarLimpeza.setValue(false,false);importVersao++;mudarModelo();mostrarPontos();
+}));
+function pontosFC(lista){return ee.FeatureCollection(lista.map(function(p){var c=classePorId(p.classe);return ee.Feature(ee.Geometry.Point([p.lon,p.lat]),{class:p.classe,name:c?c.nome:'Classe '+p.classe,color:c?c.cor:CORES[0],train_pct:c?c.treinoPct:70,role:p.papel,sample_id:p.id});}));}
+function mostrarPontos(){
+ if(camadaPontos){mapa.layers().remove(camadaPontos);camadaPontos=null;}
+ if(amostras.length){
+  var pts=pontosFC(amostras).map(function(f){return f.set('style',{color:f.get('color'),pointSize:5,width:1});});
+  camadaPontos=ui.Map.Layer(pts.style({styleProperty:'style'}),{},'Amostras de referência',true);mapa.layers().add(camadaPontos);
+ }
+ if(contagens)contagens.setValue(amostras.length+' ponto(s) na sessão\n'+classes.map(function(c){return c.id+' '+c.nome+': '+amostras.filter(function(p){return p.classe===c.id;}).length;}).join('\n'));
+}
+var importarPainel=ui.Panel({style:{shown:false}});
+classesPainel.add(ui.Checkbox({label:'Importar amostras de pontos',value:false,onChange:function(v){importarPainel.style().set('shown',v);}}));classesPainel.add(importarPainel);
+importarPainel.add(texto('GeoJSON WGS84 de PONTOS. Campo class: código inteiro de 1 a 20. Campos opcionais: name, color (#RRGGBB), role (treino/validacao). IDs novos criam classes. IDs existentes mantêm nome/cor atuais. Não aceita polígonos de treinamento nesta versão.'));
+var jsonPontos=ui.Textbox({placeholder:'Cole o GeoJSON dos pontos',style:{stretch:'horizontal'}});
+importarPainel.add(jsonPontos);
+function interpretarAmostras(obj,campo){
+ if(!obj||obj.type!=='FeatureCollection'||!Array.isArray(obj.features)||!obj.features.length)throw new Error('Use FeatureCollection não vazia de pontos.');
+ if(obj.features.length>3000)throw new Error('Máximo de 3000 pontos por sessão.');
+ if(obj.crs&&(!obj.crs.properties||!/(4326|CRS84)$/i.test(obj.crs.properties.name||'')))throw new Error('Reexporte para WGS84 / EPSG:4326.');
+ var defs={},lista=obj.features.map(function(f,i){
+  var g=f.geometry,pr=f.properties||{};
+  if(!g||g.type!=='Point'||!Array.isArray(g.coordinates))throw new Error('Feição '+(i+1)+': somente Point é aceito.');
+  var p=g.coordinates;if(typeof p[0]!=='number'||typeof p[1]!=='number'||!isFinite(p[0])||!isFinite(p[1])||p[0]<-180||p[0]>180||p[1]<-80||p[1]>84)throw new Error('Coordenadas inválidas na feição '+(i+1)+'.');
+  var v=pr[campo];if(v===null||v===undefined||String(v).trim()==='')throw new Error('Campo '+campo+' ausente na feição '+(i+1)+'.');
+  var id=inteiro(v,1,20,'Código de classe');
+  var role=pr.role===undefined?'treino':String(pr.role).toLowerCase();if(['treino','validacao'].indexOf(role)<0)throw new Error('role deve ser treino ou validacao.');
+  var nome=pr.name?String(pr.name).trim():'Classe '+id;if(!nome||nome.length>60)throw new Error('Nome de classe inválido.');
+  var cor=pr.color?corValida(pr.color):CORES[id-1];
+  if(defs[id]&&(defs[id].nome!==nome||defs[id].cor!==cor))throw new Error('Nome/cor inconsistentes para a classe '+id+'.');
+  var pct=pr.train_pct===undefined||pr.train_pct===null?70:Number(pr.train_pct);
+  if(opcoesPercentuais.indexOf(String(pct))<0)throw new Error('train_pct inválido na classe '+id+'.');
+  if(defs[id]&&defs[id].treinoPct!==pct)throw new Error('Percentuais inconsistentes na classe '+id+'.');
+  defs[id]={id:id,nome:nome,cor:cor,treinoPct:pct};
+  return {lon:p[0],lat:p[1],classe:id,papel:role};
+ });
+ return {pontos:lista,classes:Object.keys(defs).map(function(k){return defs[k];})};
+}
+function adicionarImportadas(obj,campo){
+ var v=interpretarAmostras(obj,campo);if(amostras.length+v.pontos.length>3000)throw new Error('A soma das amostras excede 3000.');
+ v.classes.forEach(function(c){if(!classePorId(c.id))classes.push(c);});classes.sort(function(a,b){return a.id-b.id;});
+ v.pontos.forEach(function(p){p.id=proximoPonto++;amostras.push(p);});importVersao++;invalidarModelo();atualizarClasses();
+ resultado.setValue(v.pontos.length+' pontos importados. Confira classes, cores e posição.');
+}
+var campoClasse=ui.Textbox({value:'class',placeholder:'Campo com o código da classe'});importarPainel.add(texto('Nome do campo de classe'));importarPainel.add(campoClasse);
+importarPainel.add(ui.Button('Importar pontos GeoJSON',function(){try{var t=jsonPontos.getValue().trim().replace(/^\uFEFF/,'');if(t.length>2000000)throw new Error('Texto muito grande; use Asset.');adicionarImportadas(JSON.parse(t),campoClasse.getValue().trim());}catch(e){resultado.setValue(e.message);}}));
+var assetPontos=ui.Textbox({placeholder:'projects/seu-projeto/assets/pontos',style:{stretch:'horizontal'}});importarPainel.add(assetPontos);
+importarPainel.add(ui.Button('Importar pontos do Asset',function(){
+ var caminho=assetPontos.getValue().trim(),campo=campoClasse.getValue().trim();
+ if(!/^(projects\/[^/]+\/assets\/|users\/[^/]+\/).+/.test(caminho)||!campo){resultado.setValue('Informe ID de Asset e campo de classe.');return;}
+ var req=++importVersao;resultado.setValue('Carregando até 3000 pontos do Asset…');
+ ee.FeatureCollection(caminho).limit(3001).map(function(f){return ee.Feature(f.geometry().transform('EPSG:4326',1),f.toDictionary([campo,'name','color','role','train_pct']));}).evaluate(function(obj,err){
+  if(req!==importVersao)return;if(err){resultado.setValue('Erro no Asset: '+err);return;}
+  try{adicionarImportadas(obj,campo);}catch(e){resultado.setValue(e.message);}
+ });
+}));
+importarPainel.add(texto('No App publicado, Assets precisam de permissão para o App. Para SHP local, exporte para GeoJSON ou envie como Asset.'));
+classesPainel.add(texto('Salve as amostras em GeoJSON antes de fechar a página. Elas não são persistidas automaticamente.'));
+
+function atualizarModo(){var rf=metodo.getValue().indexOf('Supervisionada')===0;naoSup.style().set('shown',!rf);sup.style().set('shown',rf);classesPainel.style().set('shown',rf);if(!rf)coletar.setValue(false,false);}
+var executarPainel=secao('5. Classificar e avaliar');
+executarPainel.add(ui.Button({label:'Executar classificação',onClick:classificar,style:{stretch:'horizontal',fontWeight:'bold'}}));
+var opacidade=ui.Slider({min:0,max:1,value:0.8,step:0.1,style:{stretch:'horizontal'},onChange:function(v){if(camadaResultado)camadaResultado.setOpacity(v);}});
+executarPainel.add(texto('Opacidade do resultado'));executarPainel.add(opacidade);executarPainel.add(legenda);
+var relatorio=ui.Panel();executarPainel.add(relatorio);
+function configuracaoModelo(){
+ var c={metodo:metodo.getValue(),seed:inteiro(seed.getValue(),0,2147483646,'Semente')};
+ c.rf=c.metodo.indexOf('Supervisionada')===0;
+ if(c.rf){
+  if(classes.length<2)throw new Error('Crie pelo menos duas classes.');if(amostras.length<6)throw new Error('Colete mais amostras para treinar e validar.');
+  c.arvores=Number(arvores.getValue());c.validacao=validacao.getValue();c.bloco=c.validacao==='Blocos espaciais ~70/30'?inteiro(bloco.getValue(),Math.ceil(3*imagemAtual.config.escala),50000,'Bloco espacial'):1000;
+  c.classes=classes.map(function(x){return {id:x.id,nome:x.nome,cor:x.cor,treinoPct:x.treinoPct===undefined?70:x.treinoPct};});
+ }else{
+  c.nPixels=inteiro(nPixels.getValue(),500,20000,'Pixels de treino');c.auto=c.metodo.indexOf('automático')>=0;
+  c.k=c.auto?0:inteiro(kCampo.getValue(),2,30,'K');c.kMin=c.auto?inteiro(kMin.getValue(),2,30,'K mínimo'):c.k;
+  c.kMax=c.auto?inteiro(kMax.getValue(),2,30,'K máximo'):c.k;if(c.kMin>c.kMax)throw new Error('K mínimo não pode superar o máximo.');
+ }
+ return c;
+}
+function classificar(){
+ if(!imagemAtual){resultado.setValue('Prepare as imagens primeiro.');return;}
+ var c;try{c=configuracaoModelo();}catch(e){resultado.setValue(e.message);return;}
+ coletar.setValue(false,false);invalidarModelo();var id=modeloVersao,p=imagemAtual;
+ if(c.rf)supervisionada(p,c,id);else agrupar(p,c,id);
+}
+function apresentar(p,c,img,leg,id){
+ if(id!==modeloVersao)return;
+ var ids=leg.map(function(x){return x.id;}),display=img.remap(ids,ids.map(function(x,i){return i;}));
+ camadaResultado=ui.Map.Layer(display,{min:0,max:Math.max(1,leg.length-1),palette:leg.map(function(x){return x.cor;})},c.metodo,true,opacidade.getValue());
+ mapa.layers().add(camadaResultado);mostrarPontos();
+ legenda.clear();leg.forEach(function(x){legenda.add(ui.Label(x.id+' — '+x.nome,{color:'#'+x.cor,fontWeight:'bold'}));});
+ produtoAtual={imagem:img.toUint16().rename('class'),area:p.area,config:p.config,modelo:c,legenda:leg,validacao:null,metricas:null,amostras:c.rf?pontosFC(amostras):null};
+ resultado.setValue('Classificação pronta. Use a opacidade para comparar com a imagem de referência.');
+}
+function agrupar(p,c,id){
+ resultado.setValue('Amostrando pixels e treinando agrupamentos…');
+ var treino=p.imagem.sample({region:p.area,projection:ee.Projection(p.config.crs).atScale(p.config.escala),scale:p.config.escala,numPixels:c.nPixels,seed:c.seed,dropNulls:true,tileScale:4,geometries:false});
+ treino.size().evaluate(function(n,err){
+  if(id!==modeloVersao)return;if(err||n<c.kMax*5){resultado.setValue(err?'Erro na amostragem: '+err:'Amostra válida pequena ('+n+'). Amplie a área, reduza K ou reveja filtros.');return;}
+  c.pixelsTreino=n;
+  var clusterer=c.auto?ee.Clusterer.wekaCascadeKMeans({minClusters:c.kMin,maxClusters:c.kMax,restarts:5,manual:false,init:true,distanceFunction:'Euclidean',maxIterations:100}):ee.Clusterer.wekaKMeans({nClusters:c.k,init:1,distanceFunction:'Euclidean',maxIterations:100,seed:c.seed});
+  var model=clusterer.train({features:treino,inputProperties:p.config.bandas});
+  var treinoPred=treino.cluster(model,'cluster');
+  treinoPred.aggregate_histogram('cluster').evaluate(function(hist,erro){
+   if(id!==modeloVersao)return;if(erro){resultado.setValue('Erro no agrupamento: '+erro+'. Reduza amostra/K/período.');return;}
+   var ids=Object.keys(hist).map(Number).sort(function(a,b){return a-b;});
+   if(!ids.length){resultado.setValue('Nenhum grupo obtido.');return;}
+   c.kObtido=ids.length;
+   var leg=ids.map(function(x){return {id:x+1,nome:'Grupo '+(x+1),cor:corGrupo(x)};});
+   apresentar(p,c,p.imagem.cluster(model).add(1).clip(p.area),leg,id);
+   relatorio.add(texto(n+' pixels de treino | '+ids.length+' grupos na amostra.\nIDs/cor são identificadores, não uma classificação temática. Não há acurácia sem referência independente.'));
+  });
+ });
+}
+function corGrupo(i){
+ // 30 cores determinísticas. Os IDs ainda podem trocar de significado entre execuções.
+ if(i<CORES.length)return CORES[i];
+ var n=((i+1)*2654435761)>>>0;return ('000000'+(n&0xffffff).toString(16)).slice(-6);
+}
+// Verificação local da pequena tabela de pixels: conflitos não são resolvidos arbitrariamente.
+function conferirPixels(rows,manual){
+ var seen={},duplicados=0;
+ rows.forEach(function(r){var key=String(r[0]);if(seen[key]){
+  if(seen[key][1]!==r[1])throw new Error('Duas classes no mesmo pixel. Remova pontos conflitantes ou diminua o pixel.');
+  if(manual&&seen[key][2]!==r[2])throw new Error('Mesmo pixel em treino e validação manual. Remova a duplicação.');
+  duplicados++;
+ }else seen[key]=r;});return {duplicados:duplicados,unicos:Object.keys(seen).length};
+}
+function quantidadeTreino(n,pct){
+ if(n<4)return null;
+ return Math.max(3,Math.min(n-1,Math.round(n*pct/100)));
+}
+function hashDivisao(textoHash){
+ var h=2166136261;
+ for(var i=0;i<textoHash.length;i++){
+  h^=textoHash.charCodeAt(i);h=(h+(h<<1)+(h<<4)+(h<<7)+(h<<8)+(h<<24))>>>0;
+ }
+ return h;
+}
+function dividirPorClasse(rows,defs,semente){
+ var grupos={},vistos={},train=[],test=[],resumo=[],faltam=[];
+ defs.forEach(function(c){grupos[c.id]=[];});
+ rows.forEach(function(r){var key=String(r[0]);if(!vistos[key]){vistos[key]=true;if(grupos[r[1]])grupos[r[1]].push(key);}});
+ defs.forEach(function(c){
+  var xs=grupos[c.id],pct=c.treinoPct===undefined?70:c.treinoPct,n=quantidadeTreino(xs.length,pct);
+  if(n===null){faltam.push(c.nome+' ('+xs.length+' pixels válidos)');return;}
+  xs.sort(); // ordem estável antes de embaralhar: importar em outra ordem não muda o resultado.
+  var estado=hashDivisao(semente+'|'+c.id)||1;
+  for(var k=xs.length-1;k>0;k--){
+   estado^=estado<<13;estado^=estado>>>17;estado^=estado<<5;
+   var j=Math.floor((estado>>>0)/4294967296*(k+1)),tmp=xs[k];xs[k]=xs[j];xs[j]=tmp;
+  }
+  train=train.concat(xs.slice(0,n));test=test.concat(xs.slice(n));
+  resumo.push({id:c.id,nome:c.nome,percentualPedido:pct,validos:xs.length,treino:n,validacao:xs.length-n,percentualEfetivo:100*n/xs.length});
+ });
+ if(faltam.length)throw new Error('A divisão por classe exige ≥4 pixels únicos válidos (3 treino + 1 validação). Colete mais pontos: '+faltam.join(', ')+'.');
+ return {treino:train,validacao:test,resumo:resumo};
+}
+function supervisionada(p,c,id){
+ resultado.setValue('Extraindo pixels das amostras e verificando duplicações…');
+ var proj=ee.Projection(p.config.crs).atScale(p.config.escala);
+ var fc=pontosFC(amostras),dentro=fc.filterBounds(p.area),ids=c.classes.map(function(x){return x.id;});
+ var coordenadas=ee.Image.pixelCoordinates(proj);
+ var tabela=p.imagem.addBands(coordenadas).sampleRegions({collection:dentro,properties:['class','role','sample_id'],projection:proj,scale:p.config.escala,tileScale:4,geometries:true}).map(function(f){
+  // Os valores de pixelCoordinates podem ser Float (ex.: 246928.5).
+  // Formatar com %d exige Long: converter explicitamente após floor().
+  var x=f.getNumber('x'),y=f.getNumber('y');
+  var chave=x.floor().toLong().format('%d').cat('_').cat(y.floor().toLong().format('%d'));
+  var bx=x.multiply(p.config.escala).divide(c.bloco).floor().toLong();
+  var by=y.multiply(p.config.escala).divide(c.bloco).floor().toLong();
+  var b=bx.format('%d').cat('_').cat(by.format('%d'));
+  return f.set({pixel_id:chave,block_id:b,label:ee.List(ids).indexOf(f.get('class')),_row:ee.List([chave,f.get('class'),f.get('role'),b])});
+ });
+ ee.Dictionary({total:fc.size(),dentro:dentro.size(),rows:tabela.aggregate_array('_row')}).evaluate(function(v,err){
+  if(id!==modeloVersao)return;if(err){resultado.setValue('Erro ao extrair amostras: '+err);return;}
+  var check;try{check=conferirPixels(v.rows,c.validacao==='Treino/validação definidos nos pontos');}catch(e){resultado.setValue(e.message);return;}
+  var unicos=tabela.distinct(['pixel_id']),treino,teste;
+  if(c.validacao==='Sem validação — 100% treino'){
+   treino=unicos;teste=unicos.limit(0);
+  }else if(c.validacao==='Estratificada por classe'){
+   var divisao;try{divisao=dividirPorClasse(v.rows,c.classes,c.seed);}catch(e){resultado.setValue(e.message);return;}
+   treino=unicos.filter(ee.Filter.inList('pixel_id',divisao.treino));
+   teste=unicos.filter(ee.Filter.inList('pixel_id',divisao.validacao));
+   c.divisaoPorClasse=divisao.resumo;
+  }else if(c.validacao==='Blocos espaciais ~70/30'){
+   var blocos=unicos.distinct(['block_id']).select(['block_id']).randomColumn('rand',c.seed,'uniform',['block_id']);
+   var unidos=ee.FeatureCollection(ee.Join.saveFirst('_bloco').apply(unicos,blocos,ee.Filter.equals({leftField:'block_id',rightField:'block_id'}))).map(function(f){return f.set('rand',ee.Feature(f.get('_bloco')).get('rand'));});
+   treino=unidos.filter(ee.Filter.lt('rand',0.7));teste=unidos.filter(ee.Filter.gte('rand',0.7));
+  }else{treino=unicos.filter(ee.Filter.eq('role','treino'));teste=unicos.filter(ee.Filter.eq('role','validacao'));}
+  ee.Dictionary({treino:treino.aggregate_histogram('class'),teste:teste.aggregate_histogram('class'),nTreino:treino.size(),nTeste:teste.size(),blocos:unicos.aggregate_count_distinct('block_id')}).evaluate(function(h,err2){
+   if(id!==modeloVersao)return;if(err2){resultado.setValue('Erro na divisão: '+err2);return;}
+   var faltam=c.classes.filter(function(x){return (h.treino[String(x.id)]||0)<3;});
+   if(faltam.length){resultado.setValue('Treino precisa de ≥3 pixels por classe. Insuficientes: '+faltam.map(function(x){return x.nome;}).join(', ')+'. Colete pontos em mais blocos, ajuste a divisão ou remova classes vazias.');return;}
+   c.nTreino=h.nTreino;c.nValidacao=h.nTeste;c.nBlocos=h.blocos;
+   var model=ee.Classifier.smileRandomForest({numberOfTrees:c.arvores,minLeafPopulation:1,bagFraction:0.5,seed:c.seed}).train({features:treino,classProperty:'label',inputProperties:p.config.bandas});
+   var predicted=teste.classify(model,'previsto');
+   var ncls=c.classes.length,ordem=ee.List.sequence(0,ncls-1),cm=predicted.errorMatrix('label','previsto',ordem);
+   // explain força o treino antes de afirmar que o resultado está pronto.
+   var consulta={importance:model.explain().get('importance')};if(h.nTeste>0)consulta.matriz=cm.array();
+   ee.Dictionary(consulta).evaluate(function(ev,err3){
+    if(id!==modeloVersao)return;if(err3){resultado.setValue('Erro ao treinar/validar: '+err3);return;}
+    var img=p.imagem.classify(model).remap(ids.map(function(x,i){return i;}),ids).clip(p.area);
+    apresentar(p,c,img,c.classes,id);
+    relatorio.add(texto('Pontos: '+v.total+' | fora da área: '+(v.total-v.dentro)+' | sem pixel válido: '+(v.dentro-v.rows.length)+' | duplicados removidos: '+check.duplicados));
+    relatorio.add(texto('Pixels únicos: '+check.unicos+' | treino: '+h.nTreino+' | validação: '+h.nTeste+' | blocos ocupados: '+h.blocos));
+    relatorio.add(texto('Divisão: '+c.validacao));
+    c.classes.forEach(function(x){
+     var tr=h.treino[String(x.id)]||0,va=h.teste[String(x.id)]||0,total=tr+va;
+     relatorio.add(texto(x.id+' '+x.nome+': '+total+' pixels válidos | treino '+tr+' ('+(total?100*tr/total:0).toFixed(1)+'%) | validação '+va+(c.validacao==='Estratificada por classe'?' | solicitado '+x.treinoPct+'%':'')));
+    });
+    relatorio.add(texto('O mínimo de 3 pixels é apenas uma proteção técnica. Colete dezenas de amostras representativas por classe, distribuídas na área. O modelo exibido usa somente o conjunto de treino.'));
+    if(h.nTeste>0){
+     var semTeste=c.classes.filter(function(x){return (h.teste[String(x.id)]||0)<=0;});
+     if(semTeste.length)relatorio.add(texto('VALIDAÇÃO INCOMPLETA: faltam referências de '+semTeste.map(function(x){return x.nome;}).join(', ')+'. As métricas abaixo não avaliam todas as classes.'));
+     var met=metricasMatriz(ev.matriz);
+     relatorio.add(texto('Acurácia na amostra de validação: '+(met.acuracia*100).toFixed(1)+'%'+(semTeste.length?' (parcial)':'')));
+     relatorio.add(texto('Matriz: linhas = referência, colunas = previsão. Ordem: '+ids.join(', ')+'\n'+ev.matriz.map(function(r){return r.join(' | ');}).join('\n')));
+     met.classes.forEach(function(m,i){relatorio.add(texto(c.classes[i].nome+' — precisão '+fmt(m.precisao)+' | revocação '+fmt(m.revocacao)+' | F1 '+fmt(m.f1)));});
+     produtoAtual.validacao=predicted.map(function(f){return ee.Feature(f.geometry(),{class:f.get('class'),predicted_class:ee.List(ids).get(f.getNumber('previsto')),pixel_id:f.get('pixel_id'),block_id:f.get('block_id')});});
+     produtoAtual.metricas=met;
+    }else relatorio.add(texto(c.validacao==='Sem validação — 100% treino'?'SEM VALIDAÇÃO (opção escolhida): todos os pixels válidos foram usados no treino. Acurácia, matriz e F1 não foram calculados.':'SEM VALIDAÇÃO: nenhum ponto reservado. O mapa não tem estimativa independente de desempenho. Distribua referências por mais blocos ou use validação manual.'));
+    var imp=ev.importance||{},total=Object.keys(imp).reduce(function(a,k){return a+imp[k];},0);
+    relatorio.add(texto('Importância interna RF (não causal):\n'+Object.keys(imp).sort(function(a,b){return imp[b]-imp[a];}).map(function(k){return k+': '+(total?100*imp[k]/total:0).toFixed(1)+'%';}).join('\n')));
+    relatorio.add(texto('Validação não é acurácia de área corrigida por desenho amostral. Pontos interpretados na própria imagem têm incerteza de referência.'));
+   });
+  });
+ });
+}
+function fmt(n){return n===null?'n/d':n.toFixed(3);}
+function metricasMatriz(a){
+ var n=a.length,total=0,diag=0,rows=[],cols=[];
+ for(var i=0;i<n;i++){rows[i]=0;cols[i]=0;for(var j=0;j<n;j++){rows[i]+=a[i][j];cols[i]+=a[j][i];}total+=rows[i];diag+=a[i][i];}
+ return {acuracia:total?diag/total:null,classes:rows.map(function(r,i){var tp=a[i][i];return {precisao:cols[i]?tp/cols[i]:null,revocacao:r?tp/r:null,f1:(r+cols[i])?2*tp/(r+cols[i]):null};})};
+}
+
+var saidas=secao('6. Downloads');
+saidas.add(texto('GeoTIFF UInt16 com códigos de classe. 0 = sem dados; configure NoData=0 no QGIS. Baixe a legenda CSV para associar nomes/cores. Para áreas grandes, use blocos e una os rasters no GIS.'));
+saidas.add(ui.Button({label:'Preparar GeoTIFF / blocos',onClick:prepararDownload,style:{stretch:'horizontal'}}));
+saidas.add(ui.Button('Baixar legenda CSV',function(){
+ if(!produtoAtual){resultado.setValue('Classifique primeiro.');return;}
+ tabelaDownload(ee.FeatureCollection(produtoAtual.legenda.map(function(c){return ee.Feature(null,{class:c.id,name:c.nome,color:'#'+c.cor,nodata:0});})),'CSV','Geoapps_legenda');
+}));
+saidas.add(ui.Button('Salvar amostras GeoJSON (antes de sair)',function(){
+ if(!amostras.length){resultado.setValue('Nenhuma amostra para salvar.');return;}
+ tabelaDownload(pontosFC(amostras),'GeoJSON','Geoapps_amostras',true);
+}));
+saidas.add(ui.Button('Baixar pontos de validação CSV',function(){
+ if(!produtoAtual||!produtoAtual.validacao){resultado.setValue('Não há pontos de validação calculados.');return;}
+ tabelaDownload(produtoAtual.validacao,'CSV','Geoapps_validacao');
+}));
+saidas.add(ui.Button('Baixar parâmetros CSV',function(){
+ if(!produtoAtual){resultado.setValue('Classifique primeiro.');return;}
+ var p=produtoAtual;
+ tabelaDownload(ee.FeatureCollection([ee.Feature(null,{imagens:JSON.stringify(p.config),modelo:JSON.stringify(p.modelo),legenda:JSON.stringify(p.legenda),metricas:JSON.stringify(p.metricas),nodata:0,versao_app:'1.1.4'})]),'CSV','Geoapps_parametros');
+}));
+saidas.add(downloads);
+function tabelaDownload(fc,formato,nome,amostra){
+ var id=modeloVersao,im=importVersao;
+ resultado.setValue('Preparando tabela…');
+ fc.getDownloadURL(formato,null,nome,function(url,err){
+  if(amostra?im!==importVersao:id!==modeloVersao)return;
+  if(err||!url){resultado.setValue('Erro no download: '+(err||'sem URL'));return;}
+  downloads.add(ui.Label({value:'BAIXAR '+nome,targetUrl:url,style:{color:'#1565c0'}}));resultado.setValue('Link da tabela pronto.');
+ });
+}
+function grade(w,h,lado){
+ var out=[];for(var y=0;y<h;y+=lado)for(var x=0;x<w;x+=lado)out.push({x:x,y:y,w:Math.min(lado,w-x),h:Math.min(lado,h-y)});return out;
+}
+function prepararDownload(){
+ if(!produtoAtual){resultado.setValue('Classifique primeiro.');return;}
+ var p=produtoAtual,c=p.config,id=modeloVersao,req=++downloadVersao;downloads.clear();resultado.setValue('Preparando grade…');
+ p.area.bounds(10,ee.Projection(c.crs)).coordinates().evaluate(function(coords,err){
+  if(id!==modeloVersao||req!==downloadVersao)return;if(err){resultado.setValue('Erro na grade: '+err);return;}
+  var xs=coords[0].map(function(v){return v[0];}),ys=coords[0].map(function(v){return v[1];});
+  var xmin=Math.floor(Math.min.apply(null,xs)/c.escala)*c.escala,ymax=Math.ceil(Math.max.apply(null,ys)/c.escala)*c.escala;
+  var w=Math.ceil((Math.max.apply(null,xs)-xmin)/c.escala),h=Math.ceil((ymax-Math.min.apply(null,ys))/c.escala);
+  var unico=w<=9500&&h<=9500&&w*h*2<24000000,lado=3000;
+  var total=unico?1:Math.ceil(w/lado)*Math.ceil(h/lado);
+  if(total>400){resultado.setValue(total+' blocos: reduza área ou aumente o pixel e reclassifique. Limite interativo de 400 blocos.');return;}
+  var tiles=unico?[{x:0,y:0,w:w,h:h}]:grade(w,h,lado);
+  var img=p.imagem.unmask(0,false).toUint16();
+  downloads.add(texto(total+' arquivo(s), '+c.escala+' m, '+c.crs+'. Clique para gerar cada link. Blocos fora do polígono podem conter somente 0.'));
+  tiles.forEach(function(t,i){var linha=ui.Panel(),botao=ui.Button('Gerar GeoTIFF '+(i+1)+'/'+total);linha.add(botao);downloads.add(linha);
+   botao.onClick(function(){
+    if(id!==modeloVersao||req!==downloadVersao)return;
+    botao.setDisabled(true);botao.setLabel('Gerando…');
+    img.getDownloadURL({name:'Geoapps_classes_'+(i+1),crs:c.crs,crs_transform:[c.escala,0,xmin+t.x*c.escala,0,-c.escala,ymax-t.y*c.escala],dimensions:[t.w,t.h],format:'GEO_TIFF',filePerBand:false},function(url,erro){
+     if(id!==modeloVersao||req!==downloadVersao)return;botao.setDisabled(false);botao.setLabel('Regenerar '+(i+1));
+     if(erro||!url){resultado.setValue('Erro no GeoTIFF '+(i+1)+': '+(erro||'sem URL')+'. Tente área/período menor.');return;}
+     if(linha.widgets().length()>1)linha.remove(linha.widgets().get(1));
+     linha.add(ui.Label({value:'BAIXAR GEOTIFF '+(i+1),targetUrl:url,style:{color:'#1565c0',fontWeight:'bold'}}));
+    });
+   });
+  });
+  resultado.setValue('Grade pronta. Gere os links e baixe cada arquivo.');
+ });
+}
+resultado.style().set({position:'bottom-center',backgroundColor:'#ffffff',padding:'8px',fontSize:'12px',width:'400px'});mapa.add(resultado);
+painel.add(texto('Ivan Pereira Marques · Geoapps\nFontes: USGS Landsat Collection 2 e Copernicus Sentinel-2 SR.\nA classificação depende das bandas, datas e referências escolhidas.'));
+atualizarModo();atualizarDivisaoUI();atualizarPercentuais();
+resultado.setValue('Comece com Usar coordenadas (exemplo Ubatuba) e Preparar imagens. Depois escolha o método.');
+/* DOCUMENTAÇÃO
+https://developers.google.com/earth-engine/guides/clustering
+https://developers.google.com/earth-engine/apidocs/ee-clusterer-wekakmeans
+https://developers.google.com/earth-engine/apidocs/ee-clusterer-wekacascadekmeans
+https://developers.google.com/earth-engine/apidocs/ee-classifier-smilerandomforest
+https://developers.google.com/earth-engine/apidocs/ee-featurecollection-randomcolumn
+https://developers.google.com/earth-engine/apidocs/ee-image-sampleregions
+https://developers.google.com/earth-engine/apidocs/ee-image-getdownloadurl
+https://developers.google.com/earth-engine/datasets/catalog/LANDSAT_LC08_C02_T1_L2
+https://developers.google.com/earth-engine/datasets/catalog/LANDSAT_LC09_C02_T1_L2
+https://developers.google.com/earth-engine/datasets/catalog/COPERNICUS_S2_SR_HARMONIZED
+*/
