@@ -26,4 +26,4 @@ Edição pessoal `0.1.0-dev.2`, derivada da versão 1.1.4 do script. O inventár
 
 ## Autor e citação
 
-Ivan Pereira Marques · [ORCID](https://orcid.org/0000-0001-7817-3831). O aplicativo deriva dos scripts da pesquisa de doutorado no Instituto de Geociências da Universidade de São Paulo. A licença do software e os identificadores de publicação serão definidos na revisão do autor. [Citação do software](CITATION.cff) · [Tese de doutorado](https://doi.org/10.11606/T.44.2023.tde-04082023-123631)
+Ivan Pereira Marques · [ORCID](https://orcid.org/0000-0001-7817-3831). O aplicativo deriva dos scripts da pesquisa de doutorado no Instituto de Geociências da Universidade de São Paulo. O código do aplicativo está sob a Licença Pública Geral GNU, somente versão 3 (SPDX `GPL-3.0-only`). Os dados externos mantêm suas respectivas condições de uso. [Licença](LICENSE) [Citação do software](CITATION.cff) · [Tese de doutorado](https://doi.org/10.11606/T.44.2023.tde-04082023-123631)
