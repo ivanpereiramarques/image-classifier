@@ -1174,7 +1174,7 @@ function startApp(locale) {
   saidas.add(ui.Button(translated('Baixar parâmetros CSV'),function(){
    if(!produtoAtual){resultado.setValue(translated('Classifique primeiro.'));return;}
    var p=produtoAtual;
-   tabelaDownload(ee.FeatureCollection([ee.Feature(null,{imagens:JSON.stringify(p.config),modelo:JSON.stringify(p.modelo),legenda:JSON.stringify(p.legenda),metricas:JSON.stringify(p.metricas),nodata:CLASS_NODATA,versao_app:'0.1.0-dev.2'})]),'CSV','Geoapps_parametros');
+   tabelaDownload(ee.FeatureCollection([ee.Feature(null,{imagens:JSON.stringify(p.config),modelo:JSON.stringify(p.modelo),legenda:JSON.stringify(p.legenda),metricas:JSON.stringify(p.metricas),nodata:CLASS_NODATA,versao_app:'0.1.0'})]),'CSV','Geoapps_parametros');
   }));
   saidas.add(downloads);
   function tabelaDownload(fc,formato,nome,amostra){

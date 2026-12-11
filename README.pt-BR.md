@@ -22,7 +22,7 @@ Assets de polígono e de pontos são opcionais. As amostras aceitam GeoJSON e os
 
 ## Revisão local
 
-Edição pessoal `0.1.0-dev.2`, derivada da versão 1.1.4 do script. O inventário inclui o link do original, sua cópia íntegra e o SHA-256. A comparação local abrangeu métricas de matriz de confusão, deduplicação, mínimos por classe e partição estratificada com semente em 20 pixels. Execute `node --test tests/methods.cjs` nesta pasta. O teste em projeto pessoal confirmou a seleção por coordenadas e os 15 códigos de classe no recorte de Ubatuba a 30 m. No teste binário com Random Forest e Sentinel-2 na Baía de Guanabara, o QGIS 4.2.1 identificou 0 (ausência de água) e 1 (presença de água) como válidos e mascarou 65535 no GeoTIFF exportado para o Drive. [Métodos e procedência](docs/methods.md)
+Edição pessoal `0.1.0`, derivada da versão 1.1.4 do script. O inventário inclui o link do original, sua cópia íntegra e o SHA-256. A comparação local abrangeu métricas de matriz de confusão, deduplicação, mínimos por classe e partição estratificada com semente em 20 pixels. Execute `node --test tests/methods.cjs` nesta pasta. O teste em projeto pessoal confirmou a seleção por coordenadas e os 15 códigos de classe no recorte de Ubatuba a 30 m. No teste binário com Random Forest e Sentinel-2 na Baía de Guanabara, o QGIS 4.2.1 identificou 0 (ausência de água) e 1 (presença de água) como válidos e mascarou 65535 no GeoTIFF exportado para o Drive. [Métodos e procedência](docs/methods.md)
 
 ## Autor e citação
 

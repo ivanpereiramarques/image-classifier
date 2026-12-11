@@ -22,7 +22,7 @@ Optional user-supplied polygon and point table assets. Drawn points and pasted G
 
 ## Local review
 
-The personal edition is `0.1.0-dev.2`. The original snapshot identifies itself as version 1.1.4. The source archive, its SHA-256 and the dataset inventory are documented in [Methods and provenance](docs/methods.md). To repeat the offline comparison, run `node --test tests/methods.cjs` from this directory. The personal-project test confirmed coordinate selection and 15 class codes in the 30 m Ubatuba export. A subsequent Sentinel-2 Random Forest test in Guanabara Bay used 0 for water absence and 1 for water presence. QGIS 4.2.1 identified 0 and 1 as valid and masked 65535 in the Drive export.
+The personal edition is `0.1.0`. The original snapshot identifies itself as version 1.1.4. The source archive, its SHA-256 and the dataset inventory are documented in [Methods and provenance](docs/methods.md). To repeat the offline comparison, run `node --test tests/methods.cjs` from this directory. The personal-project test confirmed coordinate selection and 15 class codes in the 30 m Ubatuba export. A subsequent Sentinel-2 Random Forest test in Guanabara Bay used 0 for water absence and 1 for water presence. QGIS 4.2.1 identified 0 and 1 as valid and masked 65535 in the Drive export.
 
 ## Author and citation
 

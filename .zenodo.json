@@ -1,0 +1,19 @@
+{
+  "title": "Image Classifier",
+  "version": "0.1.0",
+  "upload_type": "software",
+  "description": "Classify Landsat 8/9 or Sentinel-2 reflectance using fixed-K or cascade K-means, or train a supervised Random Forest with labelled reference points.",
+  "creators": [
+    {
+      "name": "Marques, Ivan Pereira",
+      "orcid": "0000-0001-7817-3831"
+    }
+  ],
+  "license": "GPL-3.0-only",
+  "keywords": [
+    "Google Earth Engine",
+    "image classification",
+    "Random Forest",
+    "K-means"
+  ]
+}
