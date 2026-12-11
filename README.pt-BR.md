@@ -1,5 +1,7 @@
 # Image Classifier
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25077978.svg)](https://doi.org/10.5281/zenodo.25077978)
+
 [English](README.md)
 
 Classifique imagens de reflectância Landsat 8/9 ou Sentinel-2 com K-means de K fixo ou automático, ou treine um Random Forest supervisionado com pontos de referência.
@@ -27,3 +29,5 @@ Edição pessoal `0.1.0`, derivada da versão 1.1.4 do script. O inventário inc
 ## Autor e citação
 
 Ivan Pereira Marques · [ORCID](https://orcid.org/0000-0001-7817-3831). O aplicativo deriva dos scripts da pesquisa de doutorado no Instituto de Geociências da Universidade de São Paulo. O código do aplicativo está sob a Licença Pública Geral GNU, somente versão 3 (SPDX `GPL-3.0-only`). Os dados externos mantêm suas respectivas condições de uso. [Licença](LICENSE) [Citação do software](CITATION.cff) · [Tese de doutorado](https://doi.org/10.11606/T.44.2023.tde-04082023-123631)
+
+Para citar a versão 0.1.0, use o [DOI da versão no Zenodo](https://doi.org/10.5281/zenodo.25077979).
