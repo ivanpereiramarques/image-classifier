@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use Image Classifier in your research, please cite this software."
+title: "Image Classifier"
+type: software
+version: "0.1.0-dev.1"
+authors:
+  - family-names: "Marques"
+    given-names: "Ivan Pereira"
+    email: "ivanpereiramarques@gmail.com"
+    orcid: "https://orcid.org/0000-0001-7817-3831"
+abstract: "Classify Landsat 8/9 or Sentinel-2 reflectance using fixed-K or cascade K-means, or train a supervised Random Forest with labelled reference points."
+keywords:
+  - Google Earth Engine
+  - image classification
+  - Random Forest
+  - K-means
+references:
+  - type: thesis
+    title: "Integração de dados multi-fonte e Implicações para a evolução geológica e metalogenética da Bacia de Castro, Paraná"
+    authors:
+      - family-names: "Marques"
+        given-names: "Ivan Pereira"
+    institution:
+      name: "Universidade de São Paulo"
+    year: 2023
+    doi: "10.11606/T.44.2023.tde-04082023-123631"
