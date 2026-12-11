@@ -20,7 +20,7 @@ Optional user-supplied polygon and point table assets. Drawn points and pasted G
 
 ## Local review
 
-The personal edition is `0.1.0-dev.1`. The original snapshot identifies itself as version 1.1.4. The source archive, its SHA-256 and the dataset inventory are documented in [Methods and provenance](docs/methods.md). To repeat the offline comparison, run `node --test tests/methods.cjs` from this directory. Authenticated Earth Engine processing and export validation are pending.
+The personal edition is `0.1.0-dev.1`. The original snapshot identifies itself as version 1.1.4. The source archive, its SHA-256 and the dataset inventory are documented in [Methods and provenance](docs/methods.md). To repeat the offline comparison, run `node --test tests/methods.cjs` from this directory. The personal-project test confirmed coordinate selection and 15 class codes in the 30 m Ubatuba export. GDAL recognized 0 as the embedded NoData value.
 
 ## Author and citation
 

@@ -20,7 +20,7 @@ Assets de polígono e de pontos são opcionais. As amostras aceitam GeoJSON e os
 
 ## Revisão local
 
-Edição pessoal `0.1.0-dev.1`, derivada da versão 1.1.4 do script. O inventário inclui o link do original, sua cópia íntegra e o SHA-256. A comparação local abrangeu métricas de matriz de confusão, deduplicação, mínimos por classe e partição estratificada com semente em 20 pixels. Execute `node --test tests/methods.cjs` nesta pasta. A validação autenticada de mapas e downloads está pendente. [Métodos e procedência](docs/methods.md)
+Edição pessoal `0.1.0-dev.1`, derivada da versão 1.1.4 do script. O inventário inclui o link do original, sua cópia íntegra e o SHA-256. A comparação local abrangeu métricas de matriz de confusão, deduplicação, mínimos por classe e partição estratificada com semente em 20 pixels. Execute `node --test tests/methods.cjs` nesta pasta. O teste em projeto pessoal confirmou a seleção por coordenadas e os 15 códigos de classe no recorte de Ubatuba a 30 m. O GDAL reconheceu 0 como NoData no arquivo. [Métodos e procedência](docs/methods.md)
 
 ## Autor e citação
 

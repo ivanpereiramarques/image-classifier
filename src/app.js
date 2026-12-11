@@ -428,7 +428,7 @@ function startApp(locale) {
       return;
     }
     invalidar(); limparDesenho();
-    areaAtual=ee.Geometry.Rectangle([w,s,e,n],'EPSG:4326',false);
+    areaAtual = ee.Geometry.BBox(w, s, e, n);
     dt.layers().add(ui.Map.GeometryLayer({geometries:[areaAtual],name:translated('Área de recorte'),color:'ff6600'}));
     infoArea.setValue(translated('Retângulo por coordenadas selecionado.'));
     mapa.centerObject(areaAtual);
